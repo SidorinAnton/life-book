@@ -1,0 +1,56 @@
+# Секреты и локальные конфиги
+.env
+.env.*
+!.env.example
+*.pem
+*.key
+
+# Бинарники и артефакты сборки Go
+bin/
+dist/
+out/
+*.exe
+*.exe~
+*.dll
+*.so
+*.dylib
+*.test
+*.out
+coverage.html
+/go.sum
+vendor/
+
+
+
+# IDE и системный мусор
+.idea/
+.vscode/
+*.swp
+*.swo
+.DS_Store
+Thumbs.db
+*~
+
+# Локальные данные Docker / БД / MinIO / Kafka
+*.log
+data/
+pgdata/
+minio-data/
+kafka-data/
+
+# OS
+.DS_Store
+Thumbs.db
+
+# Temporary files
+tmp/
+temp/
+
+# Kubernetes
+kubeconfig
+*.kubeconfig
+
+# Frontend
+frontend/node_modules/
+frontend/build/
+frontend/.env.local
