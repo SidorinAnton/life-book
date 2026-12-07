@@ -8,6 +8,7 @@ import (
 	"time"
 
 	"github.com/SidorinAnton/life-book/services/user-service/internal/repository/postgres"
+	"github.com/SidorinAnton/life-book/shared/config"
 	"github.com/SidorinAnton/life-book/shared/logger"
 )
 
@@ -16,8 +17,8 @@ func main() {
 	migrationsDir := flag.String("path", "services/user-service/migrations", "path to migrations directory")
 	flag.Parse()
 
-	env := getEnv("APP_ENV", "local")
-	logLevel := getEnv("LOG_LEVEL", "info")
+	env := config.String("APP_ENV", "local")
+	logLevel := config.String("LOG_LEVEL", "info")
 	log := logger.New(env, logLevel)
 
 	dsn := buildDSN()
@@ -45,20 +46,12 @@ func buildDSN() string {
 		return v
 	}
 
-	host := getEnv("USER_SERVICE_DB_HOST", "localhost")
-	port := getEnv("USER_SERVICE_DB_PORT", "5432")
-	name := getEnv("USER_SERVICE_DB_NAME", "lifebook_users")
-	user := getEnv("USER_SERVICE_DB_USER", "lifebook")
-	pass := getEnv("USER_SERVICE_DB_PASSWORD", "change_me_in_local_env")
-	sslmode := getEnv("USER_SERVICE_DB_SSLMODE", "disable")
+	host := config.String("USER_SERVICE_DB_HOST", "localhost")
+	port := config.String("USER_SERVICE_DB_PORT", "5432")
+	name := config.String("USER_SERVICE_DB_NAME", "lifebook_users")
+	user := config.String("USER_SERVICE_DB_USER", "lifebook")
+	pass := config.String("USER_SERVICE_DB_PASSWORD", "change_me_in_local_env")
+	sslmode := config.String("USER_SERVICE_DB_SSLMODE", "disable")
 
 	return fmt.Sprintf("postgres://%s:%s@%s:%s/%s?sslmode=%s", user, pass, host, port, name, sslmode)
 }
-
-func getEnv(key, fallback string) string {
-	if v, ok := os.LookupEnv(key); ok && v != "" {
-		return v
-	}
-	return fallback
-}
-

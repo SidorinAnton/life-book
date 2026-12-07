@@ -3,7 +3,7 @@ SHELL := /bin/bash
 COMPOSE_FILE := infra/docker-compose.yml
 ENV_FILE := .env
 
-.PHONY: help env up down logs infra-up migrate-up migrate-down migrate-status go-up
+.PHONY: help env compose-up compose-down compose-logs migrate-up migrate-down migrate-status fmt test
 
 help: ## Показать доступные команды
 	@grep -E '^[a-zA-Z0-9_-]+:.*?## .*$$' $(MAKEFILE_LIST) | awk 'BEGIN {FS = ":.*?## "}; {printf "  %-16s %s\n", $$1, $$2}'

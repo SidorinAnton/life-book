@@ -10,16 +10,17 @@ import (
 	"syscall"
 	"time"
 
+	"github.com/SidorinAnton/life-book/shared/config"
 	"github.com/SidorinAnton/life-book/shared/logger"
 	"github.com/SidorinAnton/life-book/shared/middleware"
 	"github.com/SidorinAnton/life-book/shared/server"
 )
 
 func main() {
-	env := getEnv("APP_ENV", "local")
-	logLevel := getEnv("LOG_LEVEL", "debug")
-	port := getEnv("GATEWAY_HTTP_PORT", "8080")
-	userSvcAddr := getEnv("USER_SERVICE_ADDR", "http://localhost:8081")
+	env := config.String("APP_ENV", "local")
+	logLevel := config.String("LOG_LEVEL", "debug")
+	port := config.String("GATEWAY_HTTP_PORT", "8080")
+	userSvcAddr := config.String("USER_SERVICE_ADDR", "http://localhost:8081")
 
 	log := logger.New(env, logLevel)
 
@@ -60,11 +61,4 @@ func main() {
 		log.Error("gateway failed", "err", err)
 		os.Exit(1)
 	}
-}
-
-func getEnv(key, fallback string) string {
-	if v, ok := os.LookupEnv(key); ok && v != "" {
-		return v
-	}
-	return fallback
 }
