@@ -128,22 +128,22 @@
 ### Ключевые архитектурные решения
 
 - **API Gateway + BFF:**
-- Единая точка входа: проверяет подпись и срок действия JWT, извлекает `user_id` и передаёт его во внутренние сервисы в заголовке `X-User-Id` (внутренние сервисы закрыты от внешнего мира внутри сети Kubernetes).
-- Собирает агрегированный ответ для главной страницы (`GET /api/v1/dashboard`), параллельно опрашивая `goal-service` и `tracker-service` по **gRPC**.
+  - Единая точка входа: проверяет подпись и срок действия JWT, извлекает `user_id` и передаёт его во внутренние сервисы в заголовке `X-User-Id` (внутренние сервисы закрыты от внешнего мира внутри сети Kubernetes).
+  - Собирает агрегированный ответ для главной страницы (`GET /api/v1/dashboard`), параллельно опрашивая `goal-service` и `tracker-service` по **gRPC**.
 
 - **Синхронное общение (gRPC):**
-- Используется для внутренних запросов с жёсткими таймаутами (`deadlines`): например, вызовы от `gateway` (BFF) к `goal-service` и `tracker-service` при сборке дашборда.
-- Избегаем лишних синхронных проверок при каждой записи: `tracker-service` хранит `tag_id` / `goal_id` как ссылки, не блокируя создание привычки сетевым походом в `goal-service`.
+  - Используется для внутренних запросов с жёсткими таймаутами (`deadlines`): например, вызовы от `gateway` (BFF) к `goal-service` и `tracker-service` при сборке дашборда.
+  - Избегаем лишних синхронных проверок при каждой записи: `tracker-service` хранит `tag_id` / `goal_id` как ссылки, не блокируя создание привычки сетевым походом в `goal-service`.
 
 - **Асинхронное общение (Kafka):**
-- `tracker-service` при записи факта (вес, шаги, выполнение привычки, приём пищи) сохраняет запись в БД и публикует событие через паттерн **Transactional Outbox**.
-- `goal-service` подписан на события (`metric.logged`, `habit.logged`): идемпотентно (по `event_id`) обновляет прогресс целей и статусы этапов (`Milestones`).
-- Для ошибочных сообщений настроены Dead Letter Queue (`*.dlq`).
+  - `tracker-service` при записи факта (вес, шаги, выполнение привычки, приём пищи) сохраняет запись в БД и публикует событие через паттерн **Transactional Outbox**.
+  - `goal-service` подписан на события (`metric.logged`, `habit.logged`): идемпотентно (по `event_id`) обновляет прогресс целей и статусы этапов (`Milestones`).
+  - Для ошибочных сообщений настроены Dead Letter Queue (`*.dlq`).
 
 - **Хранение данных и файлов:**
-- У каждого сервиса своя база PostgreSQL (Database-per-Service).
-- Прогресс-фото хранятся в S3-совместимом хранилище (**MinIO**), в PostgreSQL `tracker-service` — только метаданные и ключи объектов.
-- _Later (эксперимент):_ шардирование таблицы записей привычек/метрик в `tracker-service` по `user_id`.
+  - У каждого сервиса своя база PostgreSQL (Database-per-Service).
+  - Прогресс-фото хранятся в S3-совместимом хранилище (**MinIO**), в PostgreSQL `tracker-service` — только метаданные и ключи объектов.
+  - _Later (эксперимент):_ шардирование таблицы записей привычек/метрик в `tracker-service` по `user_id`.
 
 ### Топики Kafka
 
@@ -205,33 +205,44 @@
 
 1. **Логин:**
    ```text
-   Клиент -> POST /api/v1/auth/login -> Gateway -> user-service (проверка пароля Argon2, выдача access + refresh JWT).
+   Клиент
+      └─> POST /api/v1/auth/login
+            └─> Gateway
+                  └─> user-service (проверка пароля Argon2, выдача access + refresh JWT)
    ```
 2. **Создание цели и этапов:**
    ```text
-   Клиент -> POST /api/v1/goals -> Gateway (проверка JWT -> X-User-Id) -> goal-service` (создание цели «-30 кг» и 6 этапов по «-5 кг»).
+   Клиент
+      └─> POST /api/v1/goals
+            └─> Gateway (проверка JWT -> X-User-Id)
+                  └─> goal-service` (создание цели «-30 кг» и 6 этапов по «-5 кг»)
    ```
 3. **Запись веса или выполнение привычки:**
    ```text
-   Клиент -> POST /api/v1/metrics (вес = 104.5 кг) -> Gateway -> tracker-service
-                                                                     │
-                                                                     ├─ сохраняет Metric + Outbox в PostgreSQL
-                                                                     ├─ инвалидирует кэш графика веса в Redis
-                                                                     └─ публикует Kafka: metric.logged
-                                                                                 │
-                                                                                 ▼
-                                                                        goal-service (consumer)
-                                                                                 │
-                                                                                 ├─ проверяет event_id (идемпотентность)
-                                                                                 ├─ пересчитывает прогресс цели «-30 кг»
-                                                                                 └─ проверяет статус текущего этапа «-5 кг»
+   Клиент
+      └─> POST /api/v1/metrics (вес = 104.5 кг)
+            └─> Gateway
+                  └─> tracker-service
+                        │
+                        ├─ сохраняет Metric + Outbox в PostgreSQL
+                        ├─ инвалидирует кэш графика веса в Redis
+                        └─ публикует Kafka: metric.logged
+                                    │
+                                    ▼
+                           goal-service (consumer)
+                                    │
+                                    ├─ проверяет event_id (идемпотентность)
+                                    ├─ пересчитывает прогресс цели «-30 кг»
+                                    └─ проверяет статус текущего этапа «-5 кг»
    ```
 4. **Открытие дашборда (BFF):**
    ```text
-   Клиент -> GET /api/v1/dashboard?tag=health -> Gateway (BFF)
-                                                   ├─ gRPC GetGoalsSummary(user_id, tag)   -> goal-service
-                                                   ├─ gRPC GetHealthSummary(user_id, date) -> tracker-service
-                                                   └─ объединяет в единый JSON для графиков
+   Клиент
+      └─> GET /api/v1/dashboard?tag=health
+            └─> Gateway (BFF)
+                  ├─ gRPC GetGoalsSummary(user_id, tag)   -> goal-service
+                  ├─ gRPC GetHealthSummary(user_id, date) -> tracker-service
+                  └─ объединяет в единый JSON для графиков
    ```
 
 ---
@@ -293,8 +304,9 @@ for svc in gateway user-service; do
            "services/$svc/internal/repository" \
            "services/$svc/internal/model" \
            "services/$svc/migrations"
-   
-  (go work use "services/$svc")
+
   (cd "services/$svc" && go mod init "github.com/SidorinAnton/life-book/services/$svc")
 done
+
+go work use services/gateway services/user-service
 ```

@@ -1,3 +1,7 @@
 go 1.25.0
 
-use ./shared
+use (
+	./services/gateway
+	./services/user-service
+	./shared
+)
