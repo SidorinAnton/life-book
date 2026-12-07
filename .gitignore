@@ -17,9 +17,8 @@ out/
 *.test
 *.out
 coverage.html
-/go.sum
+go.sum
 vendor/
-
 
 
 # IDE и системный мусор
