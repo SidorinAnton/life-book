@@ -309,4 +309,7 @@ for svc in gateway user-service; do
 done
 
 go work use services/gateway services/user-service
+
+go -C services/user-service get github.com/SidorinAnton/life-book/shared@main
+go -C services/user-service mod tidy
 ```

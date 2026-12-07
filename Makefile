@@ -1,0 +1,45 @@
+SHELL := /bin/bash
+
+COMPOSE_FILE := infra/docker-compose.yml
+ENV_FILE := .env
+
+.PHONY: help env up down logs infra-up migrate-up migrate-down migrate-status go-up
+
+help: ## Показать доступные команды
+	@grep -E '^[a-zA-Z0-9_-]+:.*?## .*$$' $(MAKEFILE_LIST) | awk 'BEGIN {FS = ":.*?## "}; {printf "  %-16s %s\n", $$1, $$2}'
+
+env: ## Создать .env из .env.example, если его ещё нет
+	@if [ ! -f $(ENV_FILE) ]; then cp .env.example $(ENV_FILE) && echo "Создан $(ENV_FILE)"; else echo "$(ENV_FILE) уже существует"; fi
+
+
+# ========== Compose ==========
+compose-up: env ## Поднять весь стек через Docker Compose
+	docker compose -f $(COMPOSE_FILE) --env-file $(ENV_FILE) up -d --build
+
+compose-down: ## Остановить и удалить контейнеры
+	docker compose -f $(COMPOSE_FILE) --env-file $(ENV_FILE) down
+
+compose-logs: ## Смотреть логи контейнеров
+	docker compose -f $(COMPOSE_FILE) --env-file $(ENV_FILE) logs -f
+
+
+# ========== Миграции локально ==========
+migrate-up: env ## Накатить миграции локально через cmd/migrate
+	@set -a && source $(ENV_FILE) && set +a && \
+	go run ./services/user-service/cmd/migrate -dir=up -path=services/user-service/migrations
+
+migrate-down: env ## Откатить последнюю миграцию локально
+	@set -a && source $(ENV_FILE) && set +a && \
+	go run ./services/user-service/cmd/migrate -dir=down -path=services/user-service/migrations
+
+migrate-status: env ## Показать статус миграций локально
+	@set -a && source $(ENV_FILE) && set +a && \
+	go run ./services/user-service/cmd/migrate -dir=status -path=services/user-service/migrations
+
+
+# ========== Go ==========
+fmt: ## Форматировать Go-код во всех модулях workspace
+	gofmt -s -w .
+
+test: ## Запустить тесты во всех модулях workspace
+	go test ./...
