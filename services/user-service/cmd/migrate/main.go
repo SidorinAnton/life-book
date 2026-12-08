@@ -7,9 +7,9 @@ import (
 	"os"
 	"time"
 
-	"github.com/SidorinAnton/life-book/shared/postgres"
 	"github.com/SidorinAnton/life-book/shared/config"
 	"github.com/SidorinAnton/life-book/shared/logger"
+	"github.com/SidorinAnton/life-book/shared/postgres"
 )
 
 func main() {
