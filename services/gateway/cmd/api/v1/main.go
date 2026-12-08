@@ -47,10 +47,10 @@ func main() {
 	})
 
 	// Публичные auth-эндпоинты
-	mux.Handle("POST /auth/register", proxy)
-	mux.Handle("POST /auth/login", proxy)
-	mux.Handle("POST /auth/refresh", proxy)
-	mux.Handle("POST /auth/logout", proxy)
+	mux.Handle("POST /api/v1/auth/register", proxy)
+	mux.Handle("POST /api/v1/auth/login", proxy)
+	mux.Handle("POST /api/v1/auth/refresh", proxy)
+	mux.Handle("POST /api/v1/auth/logout", proxy)
 
 	// Защищённые эндпоинты (проверяют JWT и прокидывают X-User-Id)
 	jwtMiddleware := mv.JWTAuth(accessSecret)

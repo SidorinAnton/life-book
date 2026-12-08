@@ -12,7 +12,7 @@ import (
 	"time"
 
 	"github.com/SidorinAnton/life-book/services/user-service/internal/model"
-	"github.com/SidorinAnton/life-book/services/user-service/internal/repository/postgres"
+	"github.com/SidorinAnton/life-book/services/user-service/internal/repository"
 	"github.com/golang-jwt/jwt/v5"
 	"github.com/google/uuid"
 	"golang.org/x/crypto/bcrypt"
@@ -80,8 +80,8 @@ func (s *AuthService) Register(ctx context.Context, email, password string) (*mo
 
 	user, err := s.users.CreateUser(ctx, normalizedEmail, string(hash))
 	if err != nil {
-		if errors.Is(err, postgres.ErrUserAlreadyExists) {
-			return nil, nil, postgres.ErrUserAlreadyExists
+		if errors.Is(err, repository.ErrUserAlreadyExists) {
+			return nil, nil, repository.ErrUserAlreadyExists
 		}
 		return nil, nil, fmt.Errorf("create user: %w", err)
 	}
@@ -102,7 +102,7 @@ func (s *AuthService) Login(ctx context.Context, email, password string) (*model
 
 	user, err := s.users.GetByEmail(ctx, normalizedEmail)
 	if err != nil {
-		if errors.Is(err, postgres.ErrUserNotFound) {
+		if errors.Is(err, repository.ErrUserNotFound) {
 			// Возвращаем одинаковую ошибку и при несуществующем email, и при неверном пароле
 			return nil, nil, ErrInvalidCredentials
 		}
@@ -126,10 +126,10 @@ func (s *AuthService) Refresh(ctx context.Context, rawRefreshToken string) (*mod
 		return nil, ErrInvalidToken
 	}
 
-	oldHash := s.hashRefreshToken(rawRefreshToken)
+	oldHash := s.HashRefreshToken(rawRefreshToken)
 	existing, err := s.tokens.GetByHash(ctx, oldHash)
 	if err != nil {
-		if errors.Is(err, postgres.ErrTokenNotFound) {
+		if errors.Is(err, repository.ErrTokenNotFound) {
 			return nil, ErrInvalidToken
 		}
 		return nil, fmt.Errorf("get refresh token: %w", err)
@@ -143,17 +143,17 @@ func (s *AuthService) Refresh(ctx context.Context, rawRefreshToken string) (*mod
 	if err != nil {
 		return nil, fmt.Errorf("generate refresh token: %w", err)
 	}
-	newHash := s.hashRefreshToken(newRawToken)
+	newHash := s.HashRefreshToken(newRawToken)
 	newExpiresAt := time.Now().Add(s.cfg.RefreshTTL)
 
 	if _, err := s.tokens.Rotate(ctx, oldHash, existing.UserID, newHash, newExpiresAt); err != nil {
-		if errors.Is(err, postgres.ErrTokenNotFound) {
+		if errors.Is(err, repository.ErrTokenNotFound) {
 			return nil, ErrInvalidToken
 		}
 		return nil, fmt.Errorf("rotate refresh token: %w", err)
 	}
 
-	accessToken, err := s.generateAccessToken(existing.UserID)
+	accessToken, err := s.GenerateAccessToken(existing.UserID)
 	if err != nil {
 		return nil, err
 	}
@@ -169,9 +169,9 @@ func (s *AuthService) Logout(ctx context.Context, rawRefreshToken string) error 
 		return ErrInvalidToken
 	}
 
-	hash := s.hashRefreshToken(rawRefreshToken)
+	hash := s.HashRefreshToken(rawRefreshToken)
 	if err := s.tokens.RevokeByHash(ctx, hash); err != nil {
-		if errors.Is(err, postgres.ErrTokenNotFound) {
+		if errors.Is(err, repository.ErrTokenNotFound) {
 			return ErrInvalidToken
 		}
 		return fmt.Errorf("revoke refresh token: %w", err)
@@ -180,7 +180,7 @@ func (s *AuthService) Logout(ctx context.Context, rawRefreshToken string) error 
 }
 
 func (s *AuthService) issueTokenPair(ctx context.Context, userID uuid.UUID) (*model.TokenPair, error) {
-	accessToken, err := s.generateAccessToken(userID)
+	accessToken, err := s.GenerateAccessToken(userID)
 	if err != nil {
 		return nil, err
 	}
@@ -190,7 +190,7 @@ func (s *AuthService) issueTokenPair(ctx context.Context, userID uuid.UUID) (*mo
 		return nil, fmt.Errorf("generate refresh token: %w", err)
 	}
 
-	refreshHash := s.hashRefreshToken(rawRefresh)
+	refreshHash := s.HashRefreshToken(rawRefresh)
 	expiresAt := time.Now().Add(s.cfg.RefreshTTL)
 
 	if _, err := s.tokens.Create(ctx, userID, refreshHash, expiresAt); err != nil {
@@ -203,7 +203,7 @@ func (s *AuthService) issueTokenPair(ctx context.Context, userID uuid.UUID) (*mo
 	}, nil
 }
 
-func (s *AuthService) generateAccessToken(userID uuid.UUID) (string, error) {
+func (s *AuthService) GenerateAccessToken(userID uuid.UUID) (string, error) {
 	now := time.Now()
 	claims := jwt.MapClaims{
 		"sub": userID.String(),
@@ -219,7 +219,7 @@ func (s *AuthService) generateAccessToken(userID uuid.UUID) (string, error) {
 	return signed, nil
 }
 
-func (s *AuthService) hashRefreshToken(rawToken string) string {
+func (s *AuthService) HashRefreshToken(rawToken string) string {
 	if s.cfg.RefreshSecret != "" {
 		mac := hmac.New(sha256.New, []byte(s.cfg.RefreshSecret))
 		_, _ = mac.Write([]byte(rawToken))

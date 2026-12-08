@@ -10,11 +10,12 @@ import (
 	"time"
 
 	"github.com/SidorinAnton/life-book/services/user-service/internal/handler"
-	"github.com/SidorinAnton/life-book/services/user-service/internal/repository/postgres"
+	"github.com/SidorinAnton/life-book/services/user-service/internal/repository"
 	"github.com/SidorinAnton/life-book/services/user-service/internal/service"
 	"github.com/SidorinAnton/life-book/shared/config"
 	"github.com/SidorinAnton/life-book/shared/logger"
 	"github.com/SidorinAnton/life-book/shared/middleware"
+	"github.com/SidorinAnton/life-book/shared/postgres"
 	"github.com/SidorinAnton/life-book/shared/server"
 )
 
@@ -43,8 +44,8 @@ func main() {
 	}
 	defer pool.Close()
 
-	userStore := postgres.NewUserRepository(pool)
-	tokenStore := postgres.NewRefreshTokenRepository(pool)
+	userStore := repository.NewUserRepository(pool)
+	tokenStore := repository.NewRefreshTokenRepository(pool)
 	cfg := service.AuthConfig{
 		AccessSecret:  config.String("JWT_ACCESS_SECRET", "change_me_in_local_env"),
 		RefreshSecret: config.String("JWT_REFRESH_SECRET", "change_me_in_local_env"),
@@ -54,10 +55,10 @@ func main() {
 	authService := service.NewAuthService(userStore, tokenStore, cfg)
 	authHandler := handler.NewAuthHandler(authService, log)
 
-	mux.HandleFunc("POST /auth/register", authHandler.Register)
-	mux.HandleFunc("POST /auth/login", authHandler.Login)
-	mux.HandleFunc("POST /auth/refresh", authHandler.Refresh)
-	mux.HandleFunc("POST /auth/logout", authHandler.Logout)
+	mux.HandleFunc("POST /api/v1/auth/register", authHandler.Register)
+	mux.HandleFunc("POST /api/v1/auth/login", authHandler.Login)
+	mux.HandleFunc("POST /api/v1/auth/refresh", authHandler.Refresh)
+	mux.HandleFunc("POST /api/v1/auth/logout", authHandler.Logout)
 
 	httpHandler := middleware.RequestID(middleware.Logging(log)(mux))
 

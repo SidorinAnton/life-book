@@ -8,10 +8,28 @@ import (
 	"net/http"
 
 	"github.com/SidorinAnton/life-book/services/user-service/internal/model"
-	"github.com/SidorinAnton/life-book/services/user-service/internal/repository/postgres"
+	"github.com/SidorinAnton/life-book/services/user-service/internal/repository"
 	"github.com/SidorinAnton/life-book/services/user-service/internal/service"
 	"github.com/SidorinAnton/life-book/shared/middleware"
 )
+
+type AuthCredentialsRequest struct {
+	Email    string `json:"email"`
+	Password string `json:"password"`
+}
+
+type RefreshRequest struct {
+	RefreshToken string `json:"refresh_token"`
+}
+
+type AuthResponse struct {
+	User   *model.User      `json:"user"`
+	Tokens *model.TokenPair `json:"tokens"`
+}
+
+type ErrorResponse struct {
+	Error string `json:"error"`
+}
 
 type AuthService interface {
 	Register(ctx context.Context, email, password string) (*model.User, *model.TokenPair, error)
@@ -32,26 +50,8 @@ func NewAuthHandler(auth AuthService, log *slog.Logger) *AuthHandler {
 	}
 }
 
-type authCredentialsRequest struct {
-	Email    string `json:"email"`
-	Password string `json:"password"`
-}
-
-type refreshRequest struct {
-	RefreshToken string `json:"refresh_token"`
-}
-
-type authResponse struct {
-	User   *model.User      `json:"user"`
-	Tokens *model.TokenPair `json:"tokens"`
-}
-
-type errorResponse struct {
-	Error string `json:"error"`
-}
-
 func (h *AuthHandler) Register(w http.ResponseWriter, r *http.Request) {
-	var req authCredentialsRequest
+	var req AuthCredentialsRequest
 	if err := decodeJSON(r, &req); err != nil {
 		writeError(w, http.StatusBadRequest, "invalid json body")
 		return
@@ -62,7 +62,7 @@ func (h *AuthHandler) Register(w http.ResponseWriter, r *http.Request) {
 		switch {
 		case errors.Is(err, service.ErrInvalidInput):
 			writeError(w, http.StatusBadRequest, err.Error())
-		case errors.Is(err, postgres.ErrUserAlreadyExists):
+		case errors.Is(err, repository.ErrUserAlreadyExists):
 			writeError(w, http.StatusConflict, "user already exists")
 		default:
 			h.log.Error("register failed", "err", err, "request_id", middleware.GetRequestID(r.Context()))
@@ -71,14 +71,14 @@ func (h *AuthHandler) Register(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	writeJSON(w, http.StatusCreated, authResponse{
+	writeJSON(w, http.StatusCreated, AuthResponse{
 		User:   user,
 		Tokens: tokens,
 	})
 }
 
 func (h *AuthHandler) Login(w http.ResponseWriter, r *http.Request) {
-	var req authCredentialsRequest
+	var req AuthCredentialsRequest
 	if err := decodeJSON(r, &req); err != nil {
 		writeError(w, http.StatusBadRequest, "invalid json body")
 		return
@@ -96,14 +96,14 @@ func (h *AuthHandler) Login(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	writeJSON(w, http.StatusOK, authResponse{
+	writeJSON(w, http.StatusOK, AuthResponse{
 		User:   user,
 		Tokens: tokens,
 	})
 }
 
 func (h *AuthHandler) Refresh(w http.ResponseWriter, r *http.Request) {
-	var req refreshRequest
+	var req RefreshRequest
 	if err := decodeJSON(r, &req); err != nil {
 		writeError(w, http.StatusBadRequest, "invalid json body")
 		return
@@ -125,7 +125,7 @@ func (h *AuthHandler) Refresh(w http.ResponseWriter, r *http.Request) {
 }
 
 func (h *AuthHandler) Logout(w http.ResponseWriter, r *http.Request) {
-	var req refreshRequest
+	var req RefreshRequest
 	if err := decodeJSON(r, &req); err != nil {
 		writeError(w, http.StatusBadRequest, "invalid json body")
 		return
@@ -155,7 +155,7 @@ func decodeJSON(r *http.Request, dst any) error {
 }
 
 func writeError(w http.ResponseWriter, status int, msg string) {
-	writeJSON(w, status, errorResponse{Error: msg})
+	writeJSON(w, status, ErrorResponse{Error: msg})
 }
 
 func writeJSON(w http.ResponseWriter, status int, payload any) {

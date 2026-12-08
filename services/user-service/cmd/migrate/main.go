@@ -7,7 +7,7 @@ import (
 	"os"
 	"time"
 
-	"github.com/SidorinAnton/life-book/services/user-service/internal/repository/postgres"
+	"github.com/SidorinAnton/life-book/shared/postgres"
 	"github.com/SidorinAnton/life-book/shared/config"
 	"github.com/SidorinAnton/life-book/shared/logger"
 )
