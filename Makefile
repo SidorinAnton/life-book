@@ -3,7 +3,7 @@ SHELL := /bin/bash
 COMPOSE_FILE := infra/docker-compose.yml
 ENV_FILE := .env
 
-.PHONY: help env compose-up compose-down compose-logs migrate-up migrate-down migrate-status fmt test
+.PHONY: help env compose-up compose-infra-up compose-down compose-logs migrate-up migrate-down migrate-status fmt test
 
 help: ## Показать доступные команды
 	@grep -E '^[a-zA-Z0-9_-]+:.*?## .*$$' $(MAKEFILE_LIST) | awk 'BEGIN {FS = ":.*?## "}; {printf "  %-16s %s\n", $$1, $$2}'
@@ -16,8 +16,11 @@ env: ## Создать .env из .env.example, если его ещё нет
 compose-up: env ## Поднять весь стек через Docker Compose
 	docker compose -f $(COMPOSE_FILE) --env-file $(ENV_FILE) up -d --build
 
+compose-infra-up: env ## Поднять только инфраструктуру через Docker Compose
+	docker compose -f $(COMPOSE_FILE) --env-file $(ENV_FILE) up -d user-service-postgres 
+
 compose-down: ## Остановить и удалить контейнеры
-	docker compose -f $(COMPOSE_FILE) --env-file $(ENV_FILE) down
+	docker compose -f $(COMPOSE_FILE) --env-file $(ENV_FILE) down -v
 
 compose-logs: ## Смотреть логи контейнеров
 	docker compose -f $(COMPOSE_FILE) --env-file $(ENV_FILE) logs -f

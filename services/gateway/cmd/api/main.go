@@ -14,6 +14,8 @@ import (
 	"github.com/SidorinAnton/life-book/shared/logger"
 	"github.com/SidorinAnton/life-book/shared/middleware"
 	"github.com/SidorinAnton/life-book/shared/server"
+
+	mv "github.com/SidorinAnton/life-book/services/gateway/internal/middleware"
 )
 
 func main() {
@@ -21,6 +23,7 @@ func main() {
 	logLevel := config.String("LOG_LEVEL", "debug")
 	port := config.String("GATEWAY_HTTP_PORT", "8080")
 	userSvcAddr := config.String("USER_SERVICE_ADDR", "http://localhost:8081")
+	accessSecret := config.String("JWT_ACCESS_SECRET", "change_me_in_local_env")
 
 	log := logger.New(env, logLevel)
 
@@ -42,13 +45,22 @@ func main() {
 		w.WriteHeader(http.StatusOK)
 		_, _ = w.Write([]byte("ok"))
 	})
-	mux.Handle("/auth/", proxy)
 
-	handler := middleware.RequestID(middleware.Logging(log)(mux))
+	// Публичные auth-эндпоинты
+	mux.Handle("POST /auth/register", proxy)
+	mux.Handle("POST /auth/login", proxy)
+	mux.Handle("POST /auth/refresh", proxy)
+	mux.Handle("POST /auth/logout", proxy)
+
+	// Защищённые эндпоинты (проверяют JWT и прокидывают X-User-Id)
+	jwtMiddleware := mv.JWTAuth(accessSecret)
+	mux.Handle("/api/v1/", jwtMiddleware(proxy))
+
+	httpHandler := middleware.RequestID(middleware.Logging(log)(mux))
 
 	srv := &http.Server{
 		Addr:         ":" + port,
-		Handler:      handler,
+		Handler:      httpHandler,
 		ReadTimeout:  5 * time.Second,
 		WriteTimeout: 10 * time.Second,
 		IdleTimeout:  60 * time.Second,

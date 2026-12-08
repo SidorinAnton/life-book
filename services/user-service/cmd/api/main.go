@@ -2,12 +2,16 @@ package main
 
 import (
 	"context"
+	"fmt"
 	"net/http"
 	"os"
 	"os/signal"
 	"syscall"
 	"time"
 
+	"github.com/SidorinAnton/life-book/services/user-service/internal/handler"
+	"github.com/SidorinAnton/life-book/services/user-service/internal/repository/postgres"
+	"github.com/SidorinAnton/life-book/services/user-service/internal/service"
 	"github.com/SidorinAnton/life-book/shared/config"
 	"github.com/SidorinAnton/life-book/shared/logger"
 	"github.com/SidorinAnton/life-book/shared/middleware"
@@ -27,11 +31,39 @@ func main() {
 		_, _ = w.Write([]byte("ok"))
 	})
 
-	handler := middleware.RequestID(middleware.Logging(log)(mux))
+	// ======================= Auth
+	dsn := buildDSN()
+	initCtx, initCancel := context.WithTimeout(context.Background(), 30*time.Second)
+	defer initCancel()
+
+	pool, err := postgres.NewPool(initCtx, dsn)
+	if err != nil {
+		log.Error("failed to connect to postgres", "err", err)
+		os.Exit(1)
+	}
+	defer pool.Close()
+
+	userStore := postgres.NewUserRepository(pool)
+	tokenStore := postgres.NewRefreshTokenRepository(pool)
+	cfg := service.AuthConfig{
+		AccessSecret:  config.String("JWT_ACCESS_SECRET", "change_me_in_local_env"),
+		RefreshSecret: config.String("JWT_REFRESH_SECRET", "change_me_in_local_env"),
+		AccessTTL:     config.Duration("JWT_ACCESS_TTL", 15*time.Minute),
+		RefreshTTL:    config.Duration("JWT_REFRESH_TTL", 7*24*time.Hour),
+	}
+	authService := service.NewAuthService(userStore, tokenStore, cfg)
+	authHandler := handler.NewAuthHandler(authService, log)
+
+	mux.HandleFunc("POST /auth/register", authHandler.Register)
+	mux.HandleFunc("POST /auth/login", authHandler.Login)
+	mux.HandleFunc("POST /auth/refresh", authHandler.Refresh)
+	mux.HandleFunc("POST /auth/logout", authHandler.Logout)
+
+	httpHandler := middleware.RequestID(middleware.Logging(log)(mux))
 
 	srv := &http.Server{
 		Addr:         ":" + port,
-		Handler:      handler,
+		Handler:      httpHandler,
 		ReadTimeout:  5 * time.Second,
 		WriteTimeout: 10 * time.Second,
 		IdleTimeout:  60 * time.Second,
@@ -44,4 +76,19 @@ func main() {
 		log.Error("user-service failed", "err", err)
 		os.Exit(1)
 	}
+}
+
+func buildDSN() string {
+	if v := config.String("DATABASE_URL", ""); v != "" {
+		return v
+	}
+
+	host := config.String("USER_SERVICE_DB_HOST", "localhost")
+	port := config.String("USER_SERVICE_DB_PORT", "5432")
+	name := config.String("USER_SERVICE_DB_NAME", "lifebook_users")
+	user := config.String("USER_SERVICE_DB_USER", "lifebook")
+	pass := config.String("USER_SERVICE_DB_PASSWORD", "change_me_in_local_env")
+	sslmode := config.String("USER_SERVICE_DB_SSLMODE", "disable")
+
+	return fmt.Sprintf("postgres://%s:%s@%s:%s/%s?sslmode=%s", user, pass, host, port, name, sslmode)
 }

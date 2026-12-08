@@ -49,14 +49,14 @@ func Bool(key string, fallback bool) (bool, error) {
 	return b, nil
 }
 
-func Duration(key string, fallback time.Duration) (time.Duration, error) {
+func Duration(key string, fallback time.Duration) time.Duration {
 	v := String(key, "")
 	if v == "" {
-		return fallback, nil
+		return fallback
 	}
 	d, err := time.ParseDuration(v)
 	if err != nil {
-		return 0, fmt.Errorf("invalid duration env var %s: %w", key, err)
+		return fallback
 	}
-	return d, nil
+	return d
 }
