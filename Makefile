@@ -3,7 +3,7 @@ SHELL := /bin/bash
 COMPOSE_FILE := infra/docker-compose.yml
 ENV_FILE := .env
 
-.PHONY: help env compose-up compose-infra-up compose-down compose-logs migrate-up migrate-down migrate-status fmt test
+.PHONY: help env compose-up compose-infra-up compose-down compose-logs migrate-up migrate-down migrate-status fmt test-all
 
 help: ## Показать доступные команды
 	@grep -E '^[a-zA-Z0-9_-]+:.*?## .*$$' $(MAKEFILE_LIST) | awk 'BEGIN {FS = ":.*?## "}; {printf "  %-16s %s\n", $$1, $$2}'
@@ -44,5 +44,35 @@ migrate-status: env ## Показать статус миграций локал
 fmt: ## Форматировать Go-код во всех модулях workspace
 	gofmt -s -w .
 
-test: ## Запустить тесты во всех модулях workspace
-	go test ./...
+test-all: ## Запустить тесты во всех модулях с их инфраструктурой
+	@for dir in \
+		services/gateway \
+		services/user-service \
+	; do \
+		echo "=== Тестирование $$dir ==="; \
+		if [ -f "$$dir/tests/docker-compose.yml" ]; then \
+			echo "Поднимаю тестовую инфраструктуру для $$dir..."; \
+			docker compose -f $$dir/tests/docker-compose.yml up -d; \
+			echo "Ожидание готовности сервисов..."; \
+			for i in 1 2 3 4 5 6 7 8 9 10 11 12 13 14 15; do \
+				if docker compose -f $$dir/tests/docker-compose.yml ps --format json | grep -q '"Health":"healthy"'; then \
+					if ! docker compose -f $$dir/tests/docker-compose.yml ps --format json | grep -q '"Health":"starting"'; then \
+						echo "Все сервисы готовы!"; \
+						break; \
+					fi; \
+				fi; \
+				if [ $$i -eq 15 ]; then \
+					echo "Предупреждение: не все сервисы стали healthy, но продолжаем..."; \
+				fi; \
+				echo "Попытка $$i/15 - ждем..."; \
+				sleep 2; \
+			done; \
+			echo "Запускаю тесты..."; \
+			(cd $$dir && go test ./...) || exit 1; \
+			echo "Опускаю тестовую инфраструктуру..."; \
+			docker compose -f $$dir/tests/docker-compose.yml down -v; \
+		else \
+			echo "Нет тестовой инфраструктуры, запускаю тесты напрямую..."; \
+			(cd $$dir && go test ./...) || exit 1; \
+		fi; \
+	done

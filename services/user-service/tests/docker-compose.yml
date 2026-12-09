@@ -1,0 +1,21 @@
+services:
+  postgres:
+    image: postgres:18-alpine
+    container_name: lifebook-user-service-postgres-test
+    environment:
+      POSTGRES_USER: lifebook_user_service_test
+      POSTGRES_PASSWORD: lifebook_user_service_test
+      POSTGRES_DB: lifebook_user_service_test
+    ports:
+      - "5432:5432"
+    volumes:
+      - test_postgres_data:/var/lib/postgresql/18/docker
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U test -d test_db"]
+      interval: 2s
+      timeout: 5s
+      retries: 10
+      start_period: 10s
+
+volumes:
+  test_postgres_data:

@@ -25,7 +25,6 @@ var (
 )
 
 type UserStore interface {
-	CreateUser(ctx context.Context, email, passwordHash string) (*model.User, error)
 	GetByEmail(ctx context.Context, email string) (*model.User, error)
 	GetByID(ctx context.Context, id uuid.UUID) (*model.User, error)
 }
@@ -37,6 +36,16 @@ type RefreshTokenStore interface {
 	Rotate(ctx context.Context, oldTokenHash string, userID uuid.UUID, newTokenHash string, expiresAt time.Time) (*model.RefreshToken, error)
 }
 
+type UserRegistrationStore interface {
+	RegisterUserWithToken(
+		ctx context.Context,
+		email string,
+		passwordHash string,
+		tokenHash string,
+		tokenExpiresAt time.Time,
+	) (*model.RegistrationResult, error)
+}
+
 type AuthConfig struct {
 	AccessSecret  string
 	RefreshSecret string
@@ -46,19 +55,21 @@ type AuthConfig struct {
 }
 
 type AuthService struct {
-	users  UserStore
-	tokens RefreshTokenStore
-	cfg    AuthConfig
+	users    UserStore
+	tokens   RefreshTokenStore
+	register UserRegistrationStore
+	cfg      AuthConfig
 }
 
-func NewAuthService(users UserStore, tokens RefreshTokenStore, cfg AuthConfig) *AuthService {
+func NewAuthService(users UserStore, tokens RefreshTokenStore, register UserRegistrationStore, cfg AuthConfig) *AuthService {
 	if cfg.BcryptCost == 0 {
 		cfg.BcryptCost = bcrypt.DefaultCost
 	}
 	return &AuthService{
-		users:  users,
-		tokens: tokens,
-		cfg:    cfg,
+		users:    users,
+		tokens:   tokens,
+		register: register,
+		cfg:      cfg,
 	}
 }
 
@@ -76,22 +87,32 @@ func (s *AuthService) Register(ctx context.Context, email, password string) (*mo
 		return nil, nil, fmt.Errorf("hash password: %w", err)
 	}
 
-	// FIXME CreateUser + CreateTokenPair должны быть в одной транзакции
+	rawRefresh, err := generateRandomToken(32)
+	if err != nil {
+		return nil, nil, fmt.Errorf("generate refresh token: %w", err)
+	}
+	refreshHash := s.HashRefreshToken(rawRefresh)
+	refreshExpiresAt := time.Now().Add(s.cfg.RefreshTTL)
 
-	user, err := s.users.CreateUser(ctx, normalizedEmail, string(hash))
+	result, err := s.register.RegisterUserWithToken(
+		ctx, normalizedEmail, string(hash), refreshHash, refreshExpiresAt,
+	)
 	if err != nil {
 		if errors.Is(err, repository.ErrUserAlreadyExists) {
 			return nil, nil, repository.ErrUserAlreadyExists
 		}
-		return nil, nil, fmt.Errorf("create user: %w", err)
+		return nil, nil, fmt.Errorf("register user: %w", err)
 	}
 
-	pair, err := s.issueTokenPair(ctx, user.ID)
+	accessToken, err := s.GenerateAccessToken(result.User.ID)
 	if err != nil {
-		return nil, nil, err
+		return nil, nil, fmt.Errorf("generate access token: %w", err)
 	}
 
-	return user, pair, nil
+	return result.User, &model.TokenPair{
+		AccessToken:  accessToken,
+		RefreshToken: rawRefresh,
+	}, nil
 }
 
 func (s *AuthService) Login(ctx context.Context, email, password string) (*model.User, *model.TokenPair, error) {

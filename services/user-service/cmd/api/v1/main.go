@@ -46,13 +46,15 @@ func main() {
 
 	userStore := repository.NewUserRepository(pool)
 	tokenStore := repository.NewRefreshTokenRepository(pool)
+	registrationStore := repository.NewUserRegistrationRepository(pool)
+
 	cfg := service.AuthConfig{
 		AccessSecret:  config.String("JWT_ACCESS_SECRET", "change_me_in_local_env"),
 		RefreshSecret: config.String("JWT_REFRESH_SECRET", "change_me_in_local_env"),
 		AccessTTL:     config.Duration("JWT_ACCESS_TTL", 15*time.Minute),
 		RefreshTTL:    config.Duration("JWT_REFRESH_TTL", 7*24*time.Hour),
 	}
-	authService := service.NewAuthService(userStore, tokenStore, cfg)
+	authService := service.NewAuthService(userStore, tokenStore, registrationStore, cfg)
 	authHandler := handler.NewAuthHandler(authService, log)
 
 	mux.HandleFunc("POST /api/v1/auth/register", authHandler.Register)
