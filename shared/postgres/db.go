@@ -58,7 +58,7 @@ func RunMigrationCommand(ctx context.Context, pool *pgxpool.Pool, migrationsDir,
 		if _, err := provider.Down(ctx); err != nil {
 			return fmt.Errorf("rollback migration down: %w", err)
 		}
-	case "downToZero":
+	case "downToZero": // для миграций в тестах
 		if _, err := provider.DownTo(ctx, 0); err != nil {
 			return fmt.Errorf("rollback migration downToZero: %w", err)
 		}

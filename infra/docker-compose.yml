@@ -8,14 +8,14 @@ services:
     env_file:
       - ../.env
     environment:
-      APP_ENV: ${APP_ENV:-local}
-      LOG_LEVEL: ${LOG_LEVEL:-debug}
-      GATEWAY_HTTP_PORT: ${GATEWAY_HTTP_PORT:-8080}
-      USER_SERVICE_ADDR: http://user-service-app:${USER_SERVICE_HTTP_PORT:-8081}
+      APP_ENV: ${APP_ENV}
+      LOG_LEVEL: ${LOG_LEVEL}
+      GATEWAY_HTTP_PORT: ${GATEWAY_HTTP_PORT}
+      USER_SERVICE_GRPC_ADDR: user-service-app:${USER_SERVICE_GRPC_PORT}
     ports:
-      - "${GATEWAY_HTTP_PORT:-8080}:${GATEWAY_HTTP_PORT:-8080}"
+      - "${GATEWAY_HTTP_PORT}:${GATEWAY_HTTP_PORT}"
     healthcheck:
-      test: ["CMD-SHELL", "wget -qO- http://localhost:${GATEWAY_HTTP_PORT:-8080}/healthz || exit 1"]
+      test: ["CMD-SHELL", "wget -qO- http://localhost:${GATEWAY_HTTP_PORT}/readyz || exit 1"]
       interval: 5s
       timeout: 3s
       retries: 5
@@ -24,20 +24,19 @@ services:
       - app-net
 
   # ================ User Service ===========================
-
   user-service-postgres:
     image: postgres:18-alpine
     container_name: lifebook-user-service-postgres
     environment:
-      POSTGRES_DB: ${USER_SERVICE_DB_NAME:-lifebook_users}
-      POSTGRES_USER: ${USER_SERVICE_DB_USER:-lifebook}
-      POSTGRES_PASSWORD: ${USER_SERVICE_DB_PASSWORD:-change_me_in_local_env}
+      POSTGRES_DB: ${USER_SERVICE_DB_NAME}
+      POSTGRES_USER: ${USER_SERVICE_DB_USER}
+      POSTGRES_PASSWORD: ${USER_SERVICE_DB_PASSWORD}
     ports:
-      - "${USER_SERVICE_DB_PORT:-5432}:5432"
+      - "${USER_SERVICE_DB_PORT}:5432"
     volumes:
       - user-service-pgdata:/var/lib/postgresql/18/docker
     healthcheck:
-      test: ["CMD-SHELL", "pg_isready -U ${USER_SERVICE_DB_USER:-lifebook} -d ${USER_SERVICE_DB_NAME:-lifebook_users}"]
+      test: ["CMD-SHELL", "pg_isready -U ${USER_SERVICE_DB_USER} -d ${USER_SERVICE_DB_NAME}"]
       interval: 5s
       timeout: 5s
       retries: 10
@@ -54,9 +53,9 @@ services:
     env_file:
       - ../.env
     environment:
-      APP_ENV: ${APP_ENV:-local}
-      LOG_LEVEL: ${LOG_LEVEL:-info}
-      DATABASE_URL: postgres://${USER_SERVICE_DB_USER:-lifebook}:${USER_SERVICE_DB_PASSWORD:-change_me_in_local_env}@user-service-postgres:5432/${USER_SERVICE_DB_NAME:-lifebook_users}?sslmode=disable
+      APP_ENV: ${APP_ENV}
+      LOG_LEVEL: ${LOG_LEVEL}
+      DATABASE_URL: postgres://${USER_SERVICE_DB_USER}:${USER_SERVICE_DB_PASSWORD}@user-service-postgres:5432/${USER_SERVICE_DB_NAME}?sslmode=disable
     command: ["./migrate", "-dir=up", "-path=migrations"]
     depends_on:
       user-service-postgres:
@@ -72,17 +71,15 @@ services:
     env_file:
       - ../.env
     environment:
-      APP_ENV: ${APP_ENV:-local}
-      LOG_LEVEL: ${LOG_LEVEL:-debug}
-      USER_SERVICE_HTTP_PORT: ${USER_SERVICE_HTTP_PORT:-8081}
-      DATABASE_URL: postgres://${USER_SERVICE_DB_USER:-lifebook}:${USER_SERVICE_DB_PASSWORD:-change_me_in_local_env}@user-service-postgres:5432/${USER_SERVICE_DB_NAME:-lifebook_users}?sslmode=disable
-    ports:
-      - "${USER_SERVICE_HTTP_PORT:-8081}:${USER_SERVICE_HTTP_PORT:-8081}"
+      APP_ENV: ${APP_ENV}
+      LOG_LEVEL: ${LOG_LEVEL}
+      USER_SERVICE_HTTP_PORT: ${USER_SERVICE_HTTP_PORT}
+      DATABASE_URL: postgres://${USER_SERVICE_DB_USER}:${USER_SERVICE_DB_PASSWORD}@user-service-postgres:5432/${USER_SERVICE_DB_NAME}?sslmode=disable
     depends_on:
       user-service-migrate:
         condition: service_completed_successfully
     healthcheck:
-      test: ["CMD-SHELL", "wget -qO- http://localhost:${USER_SERVICE_HTTP_PORT:-8081}/healthz || exit 1"]
+      test: ["CMD-SHELL", "wget -qO- http://localhost:${USER_SERVICE_HTTP_PORT}/readyz  || exit 1"]
       interval: 5s
       timeout: 3s
       retries: 5
