@@ -21,7 +21,7 @@ func main() {
 	logLevel := config.String("LOG_LEVEL", "info")
 	log := logger.New(env, logLevel)
 
-	dsn := config.PostgresDSN("USER_SERVICE_DB_")
+	dsn := config.PostgresDSN("USER_SERVICE")
 
 	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
 	defer cancel()

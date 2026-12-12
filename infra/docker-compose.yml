@@ -15,7 +15,8 @@ services:
     ports:
       - "${GATEWAY_HTTP_PORT}:${GATEWAY_HTTP_PORT}"
     healthcheck:
-      test: ["CMD-SHELL", "wget -qO- http://localhost:${GATEWAY_HTTP_PORT}/readyz || exit 1"]
+      # healthz --> readyz 
+      test: ["CMD-SHELL", "wget -qO- http://localhost:${GATEWAY_HTTP_PORT}/healthz || exit 1"]
       interval: 5s
       timeout: 3s
       retries: 5
@@ -55,7 +56,7 @@ services:
     environment:
       APP_ENV: ${APP_ENV}
       LOG_LEVEL: ${LOG_LEVEL}
-      DATABASE_URL: postgres://${USER_SERVICE_DB_USER}:${USER_SERVICE_DB_PASSWORD}@user-service-postgres:5432/${USER_SERVICE_DB_NAME}?sslmode=disable
+      USER_SERVICE_DB_DATABASE_URL: postgres://${USER_SERVICE_DB_USER}:${USER_SERVICE_DB_PASSWORD}@user-service-postgres:5432/${USER_SERVICE_DB_NAME}?sslmode=disable
     command: ["./migrate", "-dir=up", "-path=migrations"]
     depends_on:
       user-service-postgres:
@@ -74,7 +75,7 @@ services:
       APP_ENV: ${APP_ENV}
       LOG_LEVEL: ${LOG_LEVEL}
       USER_SERVICE_HTTP_PORT: ${USER_SERVICE_HTTP_PORT}
-      DATABASE_URL: postgres://${USER_SERVICE_DB_USER}:${USER_SERVICE_DB_PASSWORD}@user-service-postgres:5432/${USER_SERVICE_DB_NAME}?sslmode=disable
+      USER_SERVICE_DB_DATABASE_URL: postgres://${USER_SERVICE_DB_USER}:${USER_SERVICE_DB_PASSWORD}@user-service-postgres:5432/${USER_SERVICE_DB_NAME}?sslmode=disable
     depends_on:
       user-service-migrate:
         condition: service_completed_successfully

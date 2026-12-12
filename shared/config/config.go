@@ -28,14 +28,17 @@ func Duration(key string, fallback time.Duration) time.Duration {
 	return d
 }
 
-// USER_SERVICE_DB_; // TAG_SERVICE_DB_; ...
+// USER_SERVICE; TAG_SERVICE; ...
 func PostgresDSN(prefix string) string {
-	host := String(prefix+"HOST", "localhost")
-	port := String(prefix+"PORT", "5432")
-	name := String(prefix+"NAME", "lifebook_users")
-	user := String(prefix+"USER", "lifebook")
-	pass := String(prefix+"PASSWORD", "change_me_in_local_env")
-	sslmode := String(prefix+"SSLMODE", "disable")
+	if v := os.Getenv(prefix + "_DB_DATABASE_URL"); v != "" {
+		return v
+	}
+	host := String(prefix+"_DB_HOST", "localhost")
+	port := String(prefix+"_DB_PORT", "5432")
+	name := String(prefix+"_DB_NAME", "lifebook_users")
+	user := String(prefix+"_DB_USER", "lifebook")
+	pass := String(prefix+"_DB_PASSWORD", "change_me_in_local_env")
+	sslmode := String(prefix+"_DB_SSLMODE", "disable")
 	return fmt.Sprintf("postgres://%s:%s@%s:%s/%s?sslmode=%s", user, pass, host, port, name, sslmode)
 }
 

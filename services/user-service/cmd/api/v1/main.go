@@ -31,7 +31,7 @@ func main() {
 	log := logger.New(env, logLevel)
 
 	// 1. Пул Postgres
-	dsn := config.PostgresDSN("USER_SERVICE_DB_")
+	dsn := config.PostgresDSN("USER_SERVICE")
 	initCtx, initCancel := context.WithTimeout(context.Background(), 30*time.Second)
 	pool, err := postgres.NewPool(initCtx, dsn)
 	initCancel()
