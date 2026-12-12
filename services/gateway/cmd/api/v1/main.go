@@ -26,9 +26,14 @@ func main() {
 	logLevel := config.String("LOG_LEVEL", "debug")
 	httpAddr := config.String("GATEWAY_HTTP_ADDR", ":8080")
 	userSvcGrpcAddr := config.String("USER_SERVICE_GRPC_ADDR", "localhost:50051")
-	accessSecret := config.String("JWT_ACCESS_SECRET", "change_me_in_local_env")
 
 	log := logger.New(env, logLevel)
+
+	accessSecret, err := config.MustString("JWT_ACCESS_SECRET")
+	if err != nil {
+		log.Error("server stopped with error", "err", err)
+		os.Exit(1)
+	}
 
 	// 1. gRPC-соединение с user-service.
 	//    Одно на всё приложение — gRPC держит пул HTTP/2-стримов поверх TCP.

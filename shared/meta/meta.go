@@ -17,10 +17,6 @@ const (
 	// TraceID и SpanID — идентификаторы трассировки запроса между сервисами.
 	TraceID = "x-trace-id"
 	SpanID  = "x-span-id"
-
-	// InternalToken — общий секрет между gateway и внутренними сервисами.
-	// В Kubernetes на Этапе 3 будет заменён на mTLS / NetworkPolicy.
-	InternalToken = "x-internal-token"
 )
 
 type requestIDCtxKey struct{}

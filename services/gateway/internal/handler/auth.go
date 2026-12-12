@@ -124,7 +124,7 @@ func (h *AuthHandler) Login(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	httpx.WriteJSON(w, http.StatusCreated, authResponse{
+	httpx.WriteJSON(w, http.StatusOK, authResponse{
 		User:   toHTTPUser(resp.GetUser()),
 		Tokens: toHTTPTokenPair(resp.GetTokens()),
 	})
@@ -145,7 +145,7 @@ func (h *AuthHandler) Refresh(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	httpx.WriteJSON(w, http.StatusOK, resp)
+	httpx.WriteJSON(w, http.StatusOK, toHTTPTokenPair(resp))
 }
 
 func (h *AuthHandler) Logout(w http.ResponseWriter, r *http.Request) {

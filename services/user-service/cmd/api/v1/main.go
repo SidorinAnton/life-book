@@ -30,6 +30,12 @@ func main() {
 
 	log := logger.New(env, logLevel)
 
+	jwtAccessSecret, err := config.MustString("JWT_ACCESS_SECRET")
+	if err != nil {
+		log.Error("server stopped with error", "err", err)
+		os.Exit(1)
+	}
+
 	// 1. Пул Postgres
 	dsn := config.PostgresDSN("USER_SERVICE")
 	initCtx, initCancel := context.WithTimeout(context.Background(), 30*time.Second)
@@ -48,7 +54,7 @@ func main() {
 
 	// 3. Сервис
 	authSvc := service.NewAuthService(userRepo, tokenRepo, regRepo, service.AuthConfig{
-		AccessSecret:  config.String("JWT_ACCESS_SECRET", "dev-secret"),
+		AccessSecret:  jwtAccessSecret,
 		RefreshSecret: config.String("JWT_REFRESH_SECRET", ""),
 		AccessTTL:     config.Duration("JWT_ACCESS_TTL", 15*time.Minute),
 		RefreshTTL:    config.Duration("JWT_REFRESH_TTL", 168*time.Hour),

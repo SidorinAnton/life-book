@@ -34,8 +34,9 @@ type UserStore interface {
 type RefreshTokenStore interface {
 	Create(ctx context.Context, userID uuid.UUID, tokenHash string, expiresAt time.Time) (*model.RefreshToken, error)
 	GetByHash(ctx context.Context, tokenHash string) (*model.RefreshToken, error)
-	RevokeByHash(ctx context.Context, tokenHash string) error
-	Rotate(ctx context.Context, oldTokenHash string, userID uuid.UUID, newTokenHash string, expiresAt time.Time) (*model.RefreshToken, error)
+	RevokeByHash(ctx context.Context, tokenHash string, revokedAt time.Time) error
+	RevokeAllByUserID(ctx context.Context, userID uuid.UUID, revokedAt time.Time) error
+	Rotate(ctx context.Context, oldTokenHash string, userID uuid.UUID, newTokenHash string, now time.Time, expiresAt time.Time) (*model.RefreshToken, error)
 }
 
 type UserRegistrationStore interface {
@@ -169,6 +170,8 @@ func (s *AuthService) Refresh(ctx context.Context, rawRefreshToken string) (*mod
 		return nil, ErrInvalidToken
 	}
 
+	now := time.Now().UTC()
+	
 	oldHash := s.HashRefreshToken(rawRefreshToken)
 	existing, err := s.tokens.GetByHash(ctx, oldHash)
 	if err != nil {
@@ -178,7 +181,18 @@ func (s *AuthService) Refresh(ctx context.Context, rawRefreshToken string) (*mod
 		return nil, fmt.Errorf("get refresh token: %w", err)
 	}
 
-	if existing.RevokedAt != nil || time.Now().After(existing.ExpiresAt) {
+	// В реальности через refresh token reuse detection защищаются от кражи токенов:
+	// если кто-то пытается повторно использовать уже отозванный (ротированный) токен,
+	// значит токен мог быть скомпрометирован — отзываем ВСЕ активные токены пользователя,
+	// чтобы принудительно завершить все сессии и заставить войти заново.
+	if existing.RevokedAt != nil {
+		if revokeErr := s.tokens.RevokeAllByUserID(ctx, existing.UserID, now); revokeErr != nil {
+			return nil, fmt.Errorf("revoke all user tokens on reuse: %w", revokeErr)
+		}
+		return nil, ErrInvalidToken
+	}
+
+	if now.After(existing.ExpiresAt) {
 		return nil, ErrInvalidToken
 	}
 
@@ -198,9 +212,9 @@ func (s *AuthService) Refresh(ctx context.Context, rawRefreshToken string) (*mod
 		return nil, fmt.Errorf("generate refresh token: %w", err)
 	}
 	newHash := s.HashRefreshToken(newRawToken)
-	newExpiresAt := time.Now().Add(s.cfg.RefreshTTL)
+	newExpiresAt := now.Add(s.cfg.RefreshTTL)
 
-	if _, err := s.tokens.Rotate(ctx, oldHash, existing.UserID, newHash, newExpiresAt); err != nil {
+	if _, err := s.tokens.Rotate(ctx, oldHash, existing.UserID, newHash, now, newExpiresAt); err != nil {
 		if errors.Is(err, repository.ErrTokenNotFound) {
 			return nil, ErrInvalidToken
 		}
@@ -223,8 +237,9 @@ func (s *AuthService) Logout(ctx context.Context, rawRefreshToken string) error 
 		return ErrInvalidToken
 	}
 
+	now := time.Now().UTC()
 	hash := s.HashRefreshToken(rawRefreshToken)
-	if err := s.tokens.RevokeByHash(ctx, hash); err != nil {
+	if err := s.tokens.RevokeByHash(ctx, hash, now); err != nil {
 		if errors.Is(err, repository.ErrTokenNotFound) {
 			return ErrInvalidToken
 		}

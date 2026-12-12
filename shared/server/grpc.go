@@ -38,7 +38,10 @@ func RunGRPC(ctx context.Context, srv *grpc.Server, addr string, log *slog.Logge
 		}
 		return nil
 	case <-ctx.Done():
-		log.InfoContext(ctx, "shutting down grpc server", "addr", addr)
+		// В реальности для lifecycle-событий (старт/остановка сервера) используют отдельный
+		// фоновый контекст или методы без *Context, потому что исходный ctx уже отменён
+		// сигналом завершения (SIGINT/SIGTERM) и не относится к конкретному запросу.
+		log.Info("shutting down grpc server", "addr", addr)
 
 		// GracefulStop ждёт завершения активных RPC-вызовов, но не ждёт вечно,
 		// поэтому ставим таймер на принудительный Stop().
@@ -55,7 +58,7 @@ func RunGRPC(ctx context.Context, srv *grpc.Server, addr string, log *slog.Logge
 		case <-stopped:
 			return nil
 		case <-timer.C:
-			log.WarnContext(ctx, "grpc graceful shutdown timed out, forcing stop", "addr", addr)
+			log.Warn("grpc graceful shutdown timed out, forcing stop", "addr", addr)
 			srv.Stop()
 			return nil
 		}

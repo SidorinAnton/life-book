@@ -16,6 +16,14 @@ func String(key, fallback string) string {
 	return fallback
 }
 
+func MustString(key string) (string, error) {
+	v := String(key, "")
+	if v == "" {
+		return "", fmt.Errorf("missing required env var %s", key)
+	}
+	return v, nil
+}
+
 func Duration(key string, fallback time.Duration) time.Duration {
 	v := String(key, "")
 	if v == "" {
@@ -41,14 +49,6 @@ func PostgresDSN(prefix string) string {
 	sslmode := String(prefix+"_DB_SSLMODE", "disable")
 	return fmt.Sprintf("postgres://%s:%s@%s:%s/%s?sslmode=%s", user, pass, host, port, name, sslmode)
 }
-
-// func MustString(key string) (string, error) {
-// 	v := String(key, "")
-// 	if v == "" {
-// 		return "", fmt.Errorf("missing required env var %s", key)
-// 	}
-// 	return v, nil
-// }
 
 // func Int(key string, fallback int) (int, error) {
 // 	v := String(key, "")
