@@ -21,6 +21,11 @@ import (
 	"google.golang.org/grpc/credentials/insecure"
 )
 
+// @title           Life Book Gateway API
+// @version         1.0
+// @description     Публичный HTTP/REST API шлюза (BFF) для приложения Life Book.
+// @BasePath        /api/v1
+// @schemes         http https
 func main() {
 	env := config.String("APP_ENV", "local")
 	logLevel := config.String("LOG_LEVEL", "debug")

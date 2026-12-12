@@ -32,7 +32,7 @@ func NewAuthHandler(auth AuthClient, log *slog.Logger) *AuthHandler {
 	return &AuthHandler{auth: auth, log: log}
 }
 
-// --- HTTP-DTO (контракт с фронтом, НЕ совпадает с pb.*) ---
+// ======= HTTP-DTO (контракт с фронтом, НЕ совпадает с pb.*) =======
 
 type credentialsBody struct {
 	Email    string `json:"email"`
@@ -84,8 +84,20 @@ func toHTTPTokenPair(t *pb.TokenPair) tokenPair {
 	}
 }
 
-// --- Хендлеры ---
+// ======= Хендлеры =======
 
+// Register godoc
+// @Summary      Регистрация пользователя
+// @Description  Создаёт аккаунт и возвращает данные пользователя и пару токенов.
+// @Tags         auth
+// @Accept       json
+// @Produce      json
+// @Param        request  body      credentialsBody   true  "Данные для регистрации"
+// @Success      201      {object}  authResponse
+// @Failure      400      {object}  httpx.ErrorBody
+// @Failure      409      {object}  httpx.ErrorBody
+// @Failure      500      {object}  httpx.ErrorBody
+// @Router       /auth/register [post]
 func (h *AuthHandler) Register(w http.ResponseWriter, r *http.Request) {
 	var body credentialsBody
 	if err := httpx.DecodeJSON(r, &body); err != nil {
@@ -108,6 +120,19 @@ func (h *AuthHandler) Register(w http.ResponseWriter, r *http.Request) {
 	})
 }
 
+// Login godoc
+// @Summary      Вход в систему
+// @Description  Аутентифицирует пользователя по email и паролю и возвращает пару токенов.
+// @Tags         auth
+// @Accept       json
+// @Produce      json
+// @Param        request  body      credentialsBody   true  "Учётные данные"
+// @Success      200      {object}  authResponse
+// @Failure      400      {object}  httpx.ErrorBody
+// @Failure      401      {object}  httpx.ErrorBody
+// @Failure      403      {object}  httpx.ErrorBody
+// @Failure      500      {object}  httpx.ErrorBody
+// @Router       /auth/login [post]
 func (h *AuthHandler) Login(w http.ResponseWriter, r *http.Request) {
 	var body credentialsBody
 	if err := httpx.DecodeJSON(r, &body); err != nil {
@@ -130,6 +155,19 @@ func (h *AuthHandler) Login(w http.ResponseWriter, r *http.Request) {
 	})
 }
 
+// Refresh godoc
+// @Summary      Обновление токенов
+// @Description  Ротирует refresh-токен и возвращает новую пару access/refresh токенов.
+// @Tags         auth
+// @Accept       json
+// @Produce      json
+// @Param        request  body      refreshBody       true  "Refresh-токен"
+// @Success      200      {object}  tokenPair
+// @Failure      400      {object}  httpx.ErrorBody
+// @Failure      401      {object}  httpx.ErrorBody
+// @Failure      403      {object}  httpx.ErrorBody
+// @Failure      500      {object}  httpx.ErrorBody
+// @Router       /auth/refresh [post]
 func (h *AuthHandler) Refresh(w http.ResponseWriter, r *http.Request) {
 	var body refreshBody
 	if err := httpx.DecodeJSON(r, &body); err != nil {
@@ -148,6 +186,18 @@ func (h *AuthHandler) Refresh(w http.ResponseWriter, r *http.Request) {
 	httpx.WriteJSON(w, http.StatusOK, toHTTPTokenPair(resp))
 }
 
+// Logout godoc
+// @Summary      Выход из системы
+// @Description  Отзывает переданный refresh-токен.
+// @Tags         auth
+// @Accept       json
+// @Produce      json
+// @Param        request  body      refreshBody       true  "Refresh-токен для отзыва"
+// @Success      204      "No Content"
+// @Failure      400      {object}  httpx.ErrorBody
+// @Failure      401      {object}  httpx.ErrorBody
+// @Failure      500      {object}  httpx.ErrorBody
+// @Router       /auth/logout [post]
 func (h *AuthHandler) Logout(w http.ResponseWriter, r *http.Request) {
 	var body refreshBody
 	if err := httpx.DecodeJSON(r, &body); err != nil {
