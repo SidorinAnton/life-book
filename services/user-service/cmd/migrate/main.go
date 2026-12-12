@@ -21,7 +21,7 @@ func main() {
 	logLevel := config.String("LOG_LEVEL", "info")
 	log := logger.New(env, logLevel)
 
-	dsn := buildDSN()
+	dsn := config.PostgresDSN("USER_SERVICE_DB_")
 
 	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
 	defer cancel()
@@ -39,19 +39,4 @@ func main() {
 	}
 
 	fmt.Println("migration finished:", *direction)
-}
-
-func buildDSN() string {
-	if v := os.Getenv("DATABASE_URL"); v != "" {
-		return v
-	}
-
-	host := config.String("USER_SERVICE_DB_HOST", "localhost")
-	port := config.String("USER_SERVICE_DB_PORT", "5432")
-	name := config.String("USER_SERVICE_DB_NAME", "lifebook_users")
-	user := config.String("USER_SERVICE_DB_USER", "lifebook")
-	pass := config.String("USER_SERVICE_DB_PASSWORD", "change_me_in_local_env")
-	sslmode := config.String("USER_SERVICE_DB_SSLMODE", "disable")
-
-	return fmt.Sprintf("postgres://%s:%s@%s:%s/%s?sslmode=%s", user, pass, host, port, name, sslmode)
 }

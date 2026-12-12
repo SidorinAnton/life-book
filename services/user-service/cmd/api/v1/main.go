@@ -2,96 +2,110 @@ package main
 
 import (
 	"context"
-	"fmt"
 	"net/http"
 	"os"
 	"os/signal"
 	"syscall"
 	"time"
 
-	"github.com/SidorinAnton/life-book/services/user-service/internal/handler"
+	pb "github.com/SidorinAnton/life-book/proto/user/v1"
+	"github.com/SidorinAnton/life-book/services/user-service/internal/handler/grpchandler"
 	"github.com/SidorinAnton/life-book/services/user-service/internal/repository"
 	"github.com/SidorinAnton/life-book/services/user-service/internal/service"
 	"github.com/SidorinAnton/life-book/shared/config"
+	"github.com/SidorinAnton/life-book/shared/grpcx"
+	"github.com/SidorinAnton/life-book/shared/httpx"
 	"github.com/SidorinAnton/life-book/shared/logger"
-	"github.com/SidorinAnton/life-book/shared/middleware"
 	"github.com/SidorinAnton/life-book/shared/postgres"
 	"github.com/SidorinAnton/life-book/shared/server"
+	"golang.org/x/sync/errgroup"
+	"google.golang.org/grpc"
 )
 
 func main() {
 	env := config.String("APP_ENV", "local")
 	logLevel := config.String("LOG_LEVEL", "debug")
-	port := config.String("USER_SERVICE_HTTP_PORT", "8081")
+	httpPort := config.String("USER_SERVICE_HTTP_PORT", "8081")
+	grpcPort := config.String("USER_SERVICE_GRPC_PORT", "50051")
 
 	log := logger.New(env, logLevel)
 
-	mux := http.NewServeMux()
-	mux.HandleFunc("GET /healthz", func(w http.ResponseWriter, r *http.Request) {
-		w.WriteHeader(http.StatusOK)
-		_, _ = w.Write([]byte("ok"))
-	})
-
-	// ======================= Auth
-	dsn := buildDSN()
+	// 1. Пул Postgres
+	dsn := config.PostgresDSN("USER_SERVICE_DB_")
 	initCtx, initCancel := context.WithTimeout(context.Background(), 30*time.Second)
-	defer initCancel()
-
 	pool, err := postgres.NewPool(initCtx, dsn)
+	initCancel()
 	if err != nil {
 		log.Error("failed to connect to postgres", "err", err)
 		os.Exit(1)
 	}
 	defer pool.Close()
 
-	userStore := repository.NewUserRepository(pool)
-	tokenStore := repository.NewRefreshTokenRepository(pool)
-	registrationStore := repository.NewUserRegistrationRepository(pool)
+	// 2. Репозитории
+	userRepo := repository.NewUserRepository(pool)
+	tokenRepo := repository.NewRefreshTokenRepository(pool)
+	regRepo := repository.NewUserRegistrationRepository(pool)
 
-	cfg := service.AuthConfig{
-		AccessSecret:  config.String("JWT_ACCESS_SECRET", "change_me_in_local_env"),
-		RefreshSecret: config.String("JWT_REFRESH_SECRET", "change_me_in_local_env"),
+	// 3. Сервис
+	authSvc := service.NewAuthService(userRepo, tokenRepo, regRepo, service.AuthConfig{
+		AccessSecret:  config.String("JWT_ACCESS_SECRET", "dev-secret"),
+		RefreshSecret: config.String("JWT_REFRESH_SECRET", ""),
 		AccessTTL:     config.Duration("JWT_ACCESS_TTL", 15*time.Minute),
-		RefreshTTL:    config.Duration("JWT_REFRESH_TTL", 7*24*time.Hour),
-	}
-	authService := service.NewAuthService(userStore, tokenStore, registrationStore, cfg)
-	authHandler := handler.NewAuthHandler(authService, log)
+		RefreshTTL:    config.Duration("JWT_REFRESH_TTL", 168*time.Hour),
+		BcryptCost:    0, // defaultCost
+	})
 
-	mux.HandleFunc("POST /api/v1/auth/register", authHandler.Register)
-	mux.HandleFunc("POST /api/v1/auth/login", authHandler.Login)
-	mux.HandleFunc("POST /api/v1/auth/refresh", authHandler.Refresh)
-	mux.HandleFunc("POST /api/v1/auth/logout", authHandler.Logout)
+	// 4. gRPC-сервер с перехватчиками
+	grpcSrv := grpc.NewServer(
+		grpc.ChainUnaryInterceptor(
+			grpcx.UnaryServerRecovery(log),
+			grpcx.UnaryServerMetadata(), // поднимет x-request-id/x-user-id из metadata в ctx
+			grpcx.UnaryServerLogging(log),
+		),
+	)
 
-	httpHandler := middleware.RequestID(middleware.Logging(log)(mux))
+	// Auth
+	pb.RegisterAuthServiceServer(grpcSrv, grpchandler.NewAuthServer(authSvc, log))
 
-	srv := &http.Server{
-		Addr:         ":" + port,
-		Handler:      httpHandler,
+	// 5. HTTP-сервер для healthz, readyz, metrics
+	mux := http.NewServeMux()
+	mux.HandleFunc("GET /healthz", func(w http.ResponseWriter, r *http.Request) {
+		w.WriteHeader(http.StatusOK)
+		_, _ = w.Write([]byte("ok"))
+	})
+	mux.HandleFunc("GET /readyz", func(w http.ResponseWriter, r *http.Request) {
+		pingCtx, cancel := context.WithTimeout(r.Context(), 2*time.Second)
+		defer cancel()
+		if err := pool.Ping(pingCtx); err != nil {
+			log.WarnContext(r.Context(), "readiness check failed", "err", err)
+			http.Error(w, "postgres unavailable", http.StatusServiceUnavailable)
+			return
+		}
+		w.WriteHeader(http.StatusOK)
+		_, _ = w.Write([]byte("ready"))
+	})
+	// mux.HandleFunc("GET /metrics", func(w http.ResponseWriter, r *http.Request) {
+	//
+	// })
+
+	httpSrv := &http.Server{
+		Addr:         ":" + httpPort,
+		Handler:      httpx.RequestID(httpx.Logging(log)(mux)),
 		ReadTimeout:  5 * time.Second,
 		WriteTimeout: 10 * time.Second,
 		IdleTimeout:  60 * time.Second,
 	}
 
+	// 6. Запуск
 	ctx, stop := signal.NotifyContext(context.Background(), syscall.SIGINT, syscall.SIGTERM)
 	defer stop()
 
-	if err := server.RunHTTP(ctx, srv, log, 5*time.Second); err != nil {
-		log.Error("user-service failed", "err", err)
+	g, ctx := errgroup.WithContext(ctx)
+	g.Go(func() error { return server.RunHTTP(ctx, httpSrv, log, 5*time.Second) })
+	g.Go(func() error { return server.RunGRPC(ctx, grpcSrv, ":"+grpcPort, log, 5*time.Second) })
+	if err := g.Wait(); err != nil {
+		log.Error("server stopped with error", "err", err)
 		os.Exit(1)
 	}
-}
-
-func buildDSN() string {
-	if v := config.String("DATABASE_URL", ""); v != "" {
-		return v
-	}
-
-	host := config.String("USER_SERVICE_DB_HOST", "localhost")
-	port := config.String("USER_SERVICE_DB_PORT", "5432")
-	name := config.String("USER_SERVICE_DB_NAME", "lifebook_users")
-	user := config.String("USER_SERVICE_DB_USER", "lifebook")
-	pass := config.String("USER_SERVICE_DB_PASSWORD", "change_me_in_local_env")
-	sslmode := config.String("USER_SERVICE_DB_SSLMODE", "disable")
-
-	return fmt.Sprintf("postgres://%s:%s@%s:%s/%s?sslmode=%s", user, pass, host, port, name, sslmode)
+	log.Info("servers shut down gracefully")
 }

@@ -1,6 +1,7 @@
 package config
 
 import (
+	"fmt"
 	"os"
 	"strings"
 	"time"
@@ -25,6 +26,17 @@ func Duration(key string, fallback time.Duration) time.Duration {
 		return fallback
 	}
 	return d
+}
+
+// USER_SERVICE_DB_; // TAG_SERVICE_DB_; ...
+func PostgresDSN(prefix string) string {
+	host := String(prefix+"HOST", "localhost")
+	port := String(prefix+"PORT", "5432")
+	name := String(prefix+"NAME", "lifebook_users")
+	user := String(prefix+"USER", "lifebook")
+	pass := String(prefix+"PASSWORD", "change_me_in_local_env")
+	sslmode := String(prefix+"SSLMODE", "disable")
+	return fmt.Sprintf("postgres://%s:%s@%s:%s/%s?sslmode=%s", user, pass, host, port, name, sslmode)
 }
 
 // func MustString(key string) (string, error) {

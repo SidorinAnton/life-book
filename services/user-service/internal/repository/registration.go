@@ -11,7 +11,7 @@ import (
 	"github.com/jackc/pgx/v5/pgxpool"
 )
 
-// Фасад над двумя таблицами (users, refresh_tokens)
+// Фасад над таблицами регистрации (users, refresh_tokens; позже добавим outbox для user.registered)
 type UserRegistrationRepository struct {
 	pool *pgxpool.Pool
 }
@@ -38,16 +38,10 @@ func (r *UserRegistrationRepository) RegisterUserWithToken(
 	const insertUser = `
 		INSERT INTO users (email, password_hash)
 		VALUES ($1, $2)
-		RETURNING id, email, password_hash, created_at, updated_at
-	`
-	var user model.User
-	if err := tx.QueryRow(ctx, insertUser, email, passwordHash).Scan(
-		&user.ID,
-		&user.Email,
-		&user.PasswordHash,
-		&user.CreatedAt,
-		&user.UpdatedAt,
-	); err != nil {
+		RETURNING ` + userColumns
+
+	user, err := scanUser(tx.QueryRow(ctx, insertUser, email, passwordHash))
+	if err != nil {
 		var pgErr *pgconn.PgError
 		if errors.As(err, &pgErr) && pgErr.Code == "23505" {
 			return nil, ErrUserAlreadyExists
@@ -76,5 +70,5 @@ func (r *UserRegistrationRepository) RegisterUserWithToken(
 		return nil, fmt.Errorf("commit tx: %w", err)
 	}
 
-	return &model.RegistrationResult{User: &user, Token: &rt}, nil
+	return &model.RegistrationResult{User: user, Token: &rt}, nil
 }

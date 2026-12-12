@@ -22,11 +22,13 @@ var (
 	ErrInvalidCredentials = errors.New("invalid email or password")
 	ErrInvalidInput       = errors.New("invalid input")
 	ErrInvalidToken       = errors.New("invalid or expired token")
+	ErrUserBlocked        = errors.New("user is blocked")
 )
 
 type UserStore interface {
 	GetByEmail(ctx context.Context, email string) (*model.User, error)
 	GetByID(ctx context.Context, id uuid.UUID) (*model.User, error)
+	UpdateLastLogin(ctx context.Context, id uuid.UUID, loggedInAt time.Time) error
 }
 
 type RefreshTokenStore interface {
@@ -73,6 +75,16 @@ func NewAuthService(users UserStore, tokens RefreshTokenStore, register UserRegi
 	}
 }
 
+func isUserAllowed(u *model.User) bool {
+	if u == nil {
+		return false
+	}
+	if u.BlockedAt != nil || u.Status == model.StatusBlocked || u.Status == model.StatusDeleted {
+		return false
+	}
+	return true
+}
+
 func (s *AuthService) Register(ctx context.Context, email, password string) (*model.User, *model.TokenPair, error) {
 	normalizedEmail, err := normalizeAndValidateEmail(email)
 	if err != nil {
@@ -104,7 +116,7 @@ func (s *AuthService) Register(ctx context.Context, email, password string) (*mo
 		return nil, nil, fmt.Errorf("register user: %w", err)
 	}
 
-	accessToken, err := s.GenerateAccessToken(result.User.ID)
+	accessToken, err := s.GenerateAccessToken(result.User.ID, result.User.Role)
 	if err != nil {
 		return nil, nil, fmt.Errorf("generate access token: %w", err)
 	}
@@ -124,7 +136,7 @@ func (s *AuthService) Login(ctx context.Context, email, password string) (*model
 	user, err := s.users.GetByEmail(ctx, normalizedEmail)
 	if err != nil {
 		if errors.Is(err, repository.ErrUserNotFound) {
-			// Возвращаем одинаковую ошибку и при несуществующем email, и при неверном пароле
+			// Одинаковая ошибка для несуществующего email и неверного пароля — защита от перебора аккаунтов
 			return nil, nil, ErrInvalidCredentials
 		}
 		return nil, nil, fmt.Errorf("get user by email: %w", err)
@@ -134,7 +146,17 @@ func (s *AuthService) Login(ctx context.Context, email, password string) (*model
 		return nil, nil, ErrInvalidCredentials
 	}
 
-	pair, err := s.issueTokenPair(ctx, user.ID)
+	if !isUserAllowed(user) {
+		return nil, nil, ErrUserBlocked
+	}
+
+	now := time.Now()
+	if err := s.users.UpdateLastLogin(ctx, user.ID, now); err != nil {
+		return nil, nil, fmt.Errorf("update last login: %w", err)
+	}
+	user.LastLoginAt = &now
+
+	pair, err := s.issueTokenPair(ctx, user.ID, user.Role)
 	if err != nil {
 		return nil, nil, err
 	}
@@ -160,6 +182,17 @@ func (s *AuthService) Refresh(ctx context.Context, rawRefreshToken string) (*mod
 		return nil, ErrInvalidToken
 	}
 
+	user, err := s.users.GetByID(ctx, existing.UserID)
+	if err != nil {
+		if errors.Is(err, repository.ErrUserNotFound) {
+			return nil, ErrInvalidToken
+		}
+		return nil, fmt.Errorf("get user for refresh: %w", err)
+	}
+	if !isUserAllowed(user) {
+		return nil, ErrUserBlocked
+	}
+
 	newRawToken, err := generateRandomToken(32)
 	if err != nil {
 		return nil, fmt.Errorf("generate refresh token: %w", err)
@@ -174,7 +207,7 @@ func (s *AuthService) Refresh(ctx context.Context, rawRefreshToken string) (*mod
 		return nil, fmt.Errorf("rotate refresh token: %w", err)
 	}
 
-	accessToken, err := s.GenerateAccessToken(existing.UserID)
+	accessToken, err := s.GenerateAccessToken(user.ID, user.Role)
 	if err != nil {
 		return nil, err
 	}
@@ -200,8 +233,8 @@ func (s *AuthService) Logout(ctx context.Context, rawRefreshToken string) error 
 	return nil
 }
 
-func (s *AuthService) issueTokenPair(ctx context.Context, userID uuid.UUID) (*model.TokenPair, error) {
-	accessToken, err := s.GenerateAccessToken(userID)
+func (s *AuthService) issueTokenPair(ctx context.Context, userID uuid.UUID, role model.UserRole) (*model.TokenPair, error) {
+	accessToken, err := s.GenerateAccessToken(userID, role)
 	if err != nil {
 		return nil, err
 	}
@@ -224,12 +257,16 @@ func (s *AuthService) issueTokenPair(ctx context.Context, userID uuid.UUID) (*mo
 	}, nil
 }
 
-func (s *AuthService) GenerateAccessToken(userID uuid.UUID) (string, error) {
+func (s *AuthService) GenerateAccessToken(userID uuid.UUID, role model.UserRole) (string, error) {
+	if role == "" {
+		role = model.RoleUser
+	}
 	now := time.Now()
 	claims := jwt.MapClaims{
-		"sub": userID.String(),
-		"iat": now.Unix(),
-		"exp": now.Add(s.cfg.AccessTTL).Unix(),
+		"sub":  userID.String(),
+		"role": string(role),
+		"iat":  now.Unix(),
+		"exp":  now.Add(s.cfg.AccessTTL).Unix(),
 	}
 
 	token := jwt.NewWithClaims(jwt.SigningMethodHS256, claims)

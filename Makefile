@@ -2,8 +2,10 @@ SHELL := /bin/bash
 
 COMPOSE_FILE := infra/docker-compose.yml
 ENV_FILE := .env
+PROTO_DIR := proto
+GOBIN := $(shell go env GOPATH)/bin
 
-.PHONY: help env compose-up compose-infra-up compose-down compose-logs migrate-up migrate-down migrate-status fmt test-all
+.PHONY: help env compose-up compose-infra-up compose-down compose-logs migrate-up migrate-down migrate-status fmt proto test-all
 
 help: ## Показать доступные команды
 	@grep -E '^[a-zA-Z0-9_-]+:.*?## .*$$' $(MAKEFILE_LIST) | awk 'BEGIN {FS = ":.*?## "}; {printf "  %-16s %s\n", $$1, $$2}'
@@ -43,6 +45,13 @@ migrate-status: env ## Показать статус миграций локал
 # ========== Go ==========
 fmt: ## Форматировать Go-код во всех модулях workspace
 	gofmt -s -w .
+
+proto: ## Сгенерировать Go-код из .proto контрактов
+	PATH="$(GOBIN):$$PATH" protoc \
+		-I $(PROTO_DIR) \
+		--go_out=$(PROTO_DIR) --go_opt=paths=source_relative \
+		--go-grpc_out=$(PROTO_DIR) --go-grpc_opt=paths=source_relative \
+		$(PROTO_DIR)/user/v1/auth.proto
 
 test-all: ## Запустить тесты во всех модулях с их инфраструктурой
 	@for dir in \

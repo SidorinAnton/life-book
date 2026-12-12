@@ -2,44 +2,57 @@ package main
 
 import (
 	"context"
+	"errors"
 	"net/http"
-	"net/http/httputil"
-	"net/url"
 	"os"
 	"os/signal"
 	"syscall"
 	"time"
 
+	pb "github.com/SidorinAnton/life-book/proto/user/v1"
+	"github.com/SidorinAnton/life-book/services/gateway/internal/handler"
+	"github.com/SidorinAnton/life-book/services/gateway/internal/middleware"
 	"github.com/SidorinAnton/life-book/shared/config"
+	"github.com/SidorinAnton/life-book/shared/grpcx"
+	"github.com/SidorinAnton/life-book/shared/httpx"
 	"github.com/SidorinAnton/life-book/shared/logger"
-	"github.com/SidorinAnton/life-book/shared/middleware"
 	"github.com/SidorinAnton/life-book/shared/server"
-
-	mv "github.com/SidorinAnton/life-book/services/gateway/internal/middleware"
+	"google.golang.org/grpc"
+	"google.golang.org/grpc/credentials/insecure"
 )
 
 func main() {
 	env := config.String("APP_ENV", "local")
 	logLevel := config.String("LOG_LEVEL", "debug")
-	port := config.String("GATEWAY_HTTP_PORT", "8080")
-	userSvcAddr := config.String("USER_SERVICE_ADDR", "http://localhost:8081")
+	httpAddr := config.String("GATEWAY_HTTP_ADDR", ":8080")
+	userSvcGrpcAddr := config.String("USER_SERVICE_GRPC_ADDR", "localhost:50051")
 	accessSecret := config.String("JWT_ACCESS_SECRET", "change_me_in_local_env")
 
 	log := logger.New(env, logLevel)
 
-	target, err := url.Parse(userSvcAddr)
+	// 1. gRPC-соединение с user-service.
+	//    Одно на всё приложение — gRPC держит пул HTTP/2-стримов поверх TCP.
+	//    В реальности: insecure только для локальной разработки; в проде — TLS/mTLS,
+	//    а в K8s — ещё и с балансировкой (grpc.WithDefaultServiceConfig + round_robin).
+	conn, err := grpc.NewClient(
+		userSvcGrpcAddr,
+		grpc.WithTransportCredentials(insecure.NewCredentials()),
+		grpc.WithChainUnaryInterceptor(grpcx.UnaryClientMetadata()),
+	)
+
 	if err != nil {
-		log.Error("invalid USER_SERVICE_ADDR", "err", err)
+		log.Error("failed to dial user-service", "addr", userSvcGrpcAddr, "err", err)
 		os.Exit(1)
 	}
+	defer conn.Close()
 
-	proxy := httputil.NewSingleHostReverseProxy(target)
-	proxy.ErrorHandler = func(w http.ResponseWriter, r *http.Request, err error) {
-		log.Error("proxy error", "path", r.URL.Path, "err", err, "request_id", middleware.GetRequestID(r.Context()))
-		w.WriteHeader(http.StatusBadGateway)
-		_, _ = w.Write([]byte(`{"error":"upstream unavailable"}`))
-	}
+	userClient := pb.NewAuthServiceClient(conn)
 
+	// 2. Хендлеры gateway
+	authHandler := handler.NewAuthHandler(userClient, log)
+
+	// 3. Маршруты
+	// Для healthz, readyz, metrics
 	mux := http.NewServeMux()
 	mux.HandleFunc("GET /healthz", func(w http.ResponseWriter, r *http.Request) {
 		w.WriteHeader(http.StatusOK)
@@ -47,30 +60,37 @@ func main() {
 	})
 
 	// Публичные auth-эндпоинты
-	mux.Handle("POST /api/v1/auth/register", proxy)
-	mux.Handle("POST /api/v1/auth/login", proxy)
-	mux.Handle("POST /api/v1/auth/refresh", proxy)
-	mux.Handle("POST /api/v1/auth/logout", proxy)
+	mux.HandleFunc("POST /api/v1/auth/register", authHandler.Register)
+	mux.HandleFunc("POST /api/v1/auth/login", authHandler.Login)
+	mux.HandleFunc("POST /api/v1/auth/refresh", authHandler.Refresh)
+	mux.HandleFunc("POST /api/v1/auth/logout", authHandler.Logout)
 
-	// Защищённые эндпоинты (проверяют JWT и прокидывают X-User-Id)
-	jwtMiddleware := mv.JWTAuth(accessSecret)
-	mux.Handle("/api/v1/", jwtMiddleware(proxy))
+	// Защищённые эндпоинты — JWT-middleware.
+	protected := http.NewServeMux()
+	// protected.HandleFunc("GET /api/v1/users/me", profileHandler.Me)
+	// ...
+	mux.Handle("/api/v1/users", middleware.JWTAuth(accessSecret)(protected))
 
-	httpHandler := middleware.RequestID(middleware.Logging(log)(mux))
+	// 4. Общая обвязка: RequestID снаружи (чтобы логгер и JWT видели request_id),
+	//    потом Logging, потом Recovery (чтобы паника в хендлере не роняла процесс).
+	httpHandler := httpx.RequestID(httpx.Logging(log)(httpx.Recovery(log)(mux)))
 
-	srv := &http.Server{
-		Addr:         ":" + port,
-		Handler:      httpHandler,
-		ReadTimeout:  5 * time.Second,
-		WriteTimeout: 10 * time.Second,
-		IdleTimeout:  60 * time.Second,
+	httpSrv := &http.Server{
+		Addr:              httpAddr,
+		Handler:           httpHandler,
+		ReadHeaderTimeout: 5 * time.Second,
+		ReadTimeout:       5 * time.Second,
+		WriteTimeout:      10 * time.Second,
+		IdleTimeout:       60 * time.Second,
 	}
 
+	// 5. Запуск
 	ctx, stop := signal.NotifyContext(context.Background(), syscall.SIGINT, syscall.SIGTERM)
 	defer stop()
 
-	if err := server.RunHTTP(ctx, srv, log, 5*time.Second); err != nil {
-		log.Error("gateway failed", "err", err)
+	if err := server.RunHTTP(ctx, httpSrv, log, 5*time.Second); err != nil && !errors.Is(err, context.Canceled) {
+		log.Error("gateway stopped with error", "err", err)
 		os.Exit(1)
 	}
+	log.Info("gateway shut down gracefully")
 }

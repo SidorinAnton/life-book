@@ -1,0 +1,50 @@
+syntax = "proto3";
+
+package user.v1;
+
+option go_package = "github.com/SidorinAnton/life-book/proto/user/v1;userv1";
+
+service AuthService {
+  rpc Register(RegisterRequest) returns (AuthResponse);
+  rpc Login(LoginRequest) returns (AuthResponse);
+  rpc Refresh(RefreshRequest) returns (TokenPair);
+  rpc Logout(LogoutRequest) returns (LogoutResponse);
+}
+
+message User {
+  string id             = 1;
+  string email          = 2;
+  bool   email_verified = 3;
+  string status         = 4;
+  string role           = 5;
+}
+
+message TokenPair {
+  string access_token  = 1;
+  string refresh_token = 2;
+}
+
+message RegisterRequest {
+  string email    = 1;
+  string password = 2;
+}
+
+message LoginRequest {
+  string email    = 1;
+  string password = 2;
+}
+
+message AuthResponse {
+  User      user   = 1;
+  TokenPair tokens = 2;
+}
+
+message RefreshRequest {
+  string refresh_token = 1;
+}
+
+message LogoutRequest {
+  string refresh_token = 1;
+}
+
+message LogoutResponse {}
