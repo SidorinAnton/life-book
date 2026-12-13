@@ -24,11 +24,7 @@ const userColumns = `
 	created_at, updated_at
 `
 
-type rowScanner interface {
-	Scan(dest ...any) error
-}
-
-func scanUser(row rowScanner) (*model.User, error) {
+func scanUser(row pgx.Row) (*model.User, error) {
 	var user model.User
 	err := row.Scan(
 		&user.ID,
