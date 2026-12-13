@@ -5,4 +5,5 @@ use (
 	./services/gateway
 	./services/user-service
 	./shared
+	./tests/e2e
 )

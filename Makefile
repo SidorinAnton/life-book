@@ -4,8 +4,9 @@ COMPOSE_FILE := infra/docker-compose.yml
 ENV_FILE := .env
 PROTO_DIR := proto
 GOBIN := $(shell go env GOPATH)/bin
+BIN_DIR := bin
 
-.PHONY: help env compose-up compose-infra-up compose-down compose-logs migrate-up migrate-down migrate-status fmt proto swagger test-all
+.PHONY: help env compose-up compose-infra-up compose-down compose-logs migrate-up migrate-down migrate-status fmt build proto swagger test-all
 
 help: ## Показать доступные команды
 	@grep -E '^[a-zA-Z0-9_-]+:.*?## .*$$' $(MAKEFILE_LIST) | awk 'BEGIN {FS = ":.*?## "}; {printf "  %-16s %s\n", $$1, $$2}'
@@ -46,6 +47,12 @@ migrate-status: env ## Показать статус миграций локал
 fmt: ## Форматировать Go-код во всех модулях workspace
 	gofmt -s -w .
 
+build: ## Собрать все сервисы в ./bin
+	@mkdir -p $(BIN_DIR)
+	go build -o $(BIN_DIR)/gateway ./services/gateway/cmd/api/v1
+	go build -o $(BIN_DIR)/user-service ./services/user-service/cmd/api/v1
+
+
 proto: ## Сгенерировать Go-код из .proto контрактов
 	PATH="$(GOBIN):$$PATH" protoc \
 		-I $(PROTO_DIR) \
@@ -63,35 +70,15 @@ swagger: ## Сгенерировать Swagger/OpenAPI спецификацию 
 		--output services/gateway/docs
 
 
-test-all: ## Запустить тесты во всех модулях с их инфраструктурой
+test-all: ## Запустить тесты во всех модулях
 	@for dir in \
 		services/gateway \
 		services/user-service \
 	; do \
 		echo "=== Тестирование $$dir ==="; \
-		if [ -f "$$dir/tests/docker-compose.yml" ]; then \
-			echo "Поднимаю тестовую инфраструктуру для $$dir..."; \
-			docker compose -f $$dir/tests/docker-compose.yml up -d; \
-			echo "Ожидание готовности сервисов..."; \
-			for i in 1 2 3 4 5 6 7 8 9 10 11 12 13 14 15; do \
-				if docker compose -f $$dir/tests/docker-compose.yml ps --format json | grep -q '"Health":"healthy"'; then \
-					if ! docker compose -f $$dir/tests/docker-compose.yml ps --format json | grep -q '"Health":"starting"'; then \
-						echo "Все сервисы готовы!"; \
-						break; \
-					fi; \
-				fi; \
-				if [ $$i -eq 15 ]; then \
-					echo "Предупреждение: не все сервисы стали healthy, но продолжаем..."; \
-				fi; \
-				echo "Попытка $$i/15 - ждем..."; \
-				sleep 2; \
-			done; \
-			echo "Запускаю тесты..."; \
-			(cd $$dir && go test ./...) || exit 1; \
-			echo "Опускаю тестовую инфраструктуру..."; \
-			docker compose -f $$dir/tests/docker-compose.yml down -v; \
-		else \
-			echo "Нет тестовой инфраструктуры, запускаю тесты напрямую..."; \
-			(cd $$dir && go test ./...) || exit 1; \
-		fi; \
+		(cd "$$dir" && go test -v -race ./...) || exit 1; \
 	done
+
+test-e2e: build ## Собрать бинарники и запустить e2e-тесты
+	cd tests/e2e && go test -v -count=1 -timeout=10m ./...
+	rm -rf $(BIN_DIR)
