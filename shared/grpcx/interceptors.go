@@ -7,6 +7,7 @@ import (
 	"time"
 
 	"github.com/SidorinAnton/life-book/shared/meta"
+	"github.com/google/uuid"
 	"google.golang.org/grpc"
 	"google.golang.org/grpc/codes"
 	"google.golang.org/grpc/status"
@@ -38,6 +39,43 @@ func UnaryServerMetadata() grpc.UnaryServerInterceptor {
 		ctx = meta.ExtractIncomingMetadata(ctx)
 		return handler(ctx, req)
 	}
+}
+
+// Проверяет, что в контексте присутствует валидный UUID пользователя
+// (выставленный UnaryServerMetadata из входящей metadata x-user-id),
+// для всех методов, кроме явно указанных как публичные.
+//
+// В реальности для authN/authZ между сервисами часто используют
+// mTLS + SPIFFE/SPIRE или JWT/token exchange на уровне service mesh/gateway
+func UnaryServerRequireUserIDExcept(publicMethods ...string) grpc.UnaryServerInterceptor {
+	publicSet := make(map[string]struct{}, len(publicMethods))
+	for _, m := range publicMethods {
+		publicSet[m] = struct{}{}
+	}
+	return func(
+		ctx context.Context,
+		req any,
+		info *grpc.UnaryServerInfo,
+		handler grpc.UnaryHandler,
+	) (any, error) {
+		if _, isPublic := publicSet[info.FullMethod]; isPublic {
+			return handler(ctx, req)
+		}
+
+		userID, ok := meta.UserIDFromContext(ctx)
+		if !ok {
+			return nil, status.Error(codes.Unauthenticated, "missing user id in metadata")
+		}
+		if _, err := uuid.Parse(userID); err != nil {
+			return nil, status.Error(codes.Unauthenticated, "invalid user id format")
+		}
+		return handler(ctx, req)
+	}
+}
+
+// Проверяет, что в контексте ВСЕХ методов присутствует валидный UUID пользователя
+func UnaryServerRequireUserIDAll() grpc.UnaryServerInterceptor {
+	return UnaryServerRequireUserIDExcept()
 }
 
 // UnaryServerLogging логирует каждый gRPC-вызов, его статус и длительность

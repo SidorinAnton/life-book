@@ -66,6 +66,12 @@ func main() {
 		grpc.ChainUnaryInterceptor(
 			grpcx.UnaryServerRecovery(log),
 			grpcx.UnaryServerMetadata(), // поднимет x-request-id/x-user-id из metadata в ctx
+			grpcx.UnaryServerRequireUserIDExcept(
+				pb.AuthService_Register_FullMethodName,
+				pb.AuthService_Login_FullMethodName,
+				pb.AuthService_Refresh_FullMethodName,
+				pb.AuthService_Logout_FullMethodName,
+			),
 			grpcx.UnaryServerLogging(log),
 		),
 	)
