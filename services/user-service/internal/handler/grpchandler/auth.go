@@ -19,7 +19,7 @@ import (
 //   - хендлер зависел от абстракции, а не от конкретной структуры;
 //   - в тестах можно было подменить сервис моком без БД и JWT.
 //
-// В реальности часто генерируют мок через mockgen, но для обучения достаточно ручного интерфейса
+// В реальности часто генерируют мок через mockgen
 // go:generate mockgen -source=auth.go -destination=mocks/auth.go
 type AuthService interface {
 	Register(ctx context.Context, email, password string) (*model.User, *model.TokenPair, error)
