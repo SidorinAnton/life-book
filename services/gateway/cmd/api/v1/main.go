@@ -40,31 +40,41 @@ func main() {
 		os.Exit(1)
 	}
 
-	// 1. gRPC-соединение с user-service.
+	// 1. gRPC-соединение
 	//    Одно на всё приложение — gRPC держит пул HTTP/2-стримов поверх TCP.
 	//    В реальности: insecure только для локальной разработки; в проде — TLS/mTLS,
 	//    а в K8s — ещё и с балансировкой (grpc.WithDefaultServiceConfig + round_robin).
-	conn, err := grpc.NewClient(
+	//
+	// User-Service
+	connUserSvc, err := grpc.NewClient(
 		userSvcGrpcAddr,
 		grpc.WithTransportCredentials(insecure.NewCredentials()),
 		grpc.WithChainUnaryInterceptor(grpcx.UnaryClientMetadata()),
 	)
-
 	if err != nil {
 		log.Error("failed to dial user-service", "addr", userSvcGrpcAddr, "err", err)
 		os.Exit(1)
 	}
-	defer conn.Close()
+	defer connUserSvc.Close()
 
-	userClient := pb.NewAuthServiceClient(conn)
+	// 2. Клиенты и Хендлеры
+	// User-Service
+	userSvcAuthClient := pb.NewAuthServiceClient(connUserSvc)
+	userSvcProfileClient := pb.NewProfileServiceClient(connUserSvc)
 
-	// 2. Хендлеры gateway
-	authHandler := handler.NewAuthHandler(userClient, log)
+	authHandler := handler.NewAuthHandler(userSvcAuthClient, log)
+	profileHandler := handler.NewProfileHandler(userSvcProfileClient, log)
 
 	// 3. Маршруты
 	// Для healthz, readyz, metrics
 	mux := http.NewServeMux()
 	mux.HandleFunc("GET /healthz", func(w http.ResponseWriter, r *http.Request) {
+		w.WriteHeader(http.StatusOK)
+		_, _ = w.Write([]byte("ok"))
+	})
+	mux.HandleFunc("GET /readyz", func(w http.ResponseWriter, r *http.Request) {
+		// PING services (may be GET /readyz)
+		// PING redis for rate limit
 		w.WriteHeader(http.StatusOK)
 		_, _ = w.Write([]byte("ok"))
 	})
@@ -77,14 +87,14 @@ func main() {
 
 	// Защищённые эндпоинты — JWT-middleware.
 	protected := http.NewServeMux()
-	// protected.HandleFunc("GET /api/v1/users/me", profileHandler.Me)
-	// ...
+	protected.HandleFunc("GET /api/v1/users/me", profileHandler.Get)
+	protected.HandleFunc("PATCH /api/v1/users/me", profileHandler.PatchUpdate)
+
 	mux.Handle("/api/v1/users", middleware.JWTAuth(accessSecret)(protected))
 
 	// 4. Общая обвязка: RequestID снаружи (чтобы логгер и JWT видели request_id),
 	//    потом Logging, потом Recovery (чтобы паника в хендлере не роняла процесс).
 	httpHandler := httpx.RequestID(httpx.Logging(log)(httpx.Recovery(log)(mux)))
-
 	httpSrv := &http.Server{
 		Addr:              httpAddr,
 		Handler:           httpHandler,
@@ -97,7 +107,6 @@ func main() {
 	// 5. Запуск
 	ctx, stop := signal.NotifyContext(context.Background(), syscall.SIGINT, syscall.SIGTERM)
 	defer stop()
-
 	if err := server.RunHTTP(ctx, httpSrv, log, 5*time.Second); err != nil && !errors.Is(err, context.Canceled) {
 		log.Error("gateway stopped with error", "err", err)
 		os.Exit(1)
