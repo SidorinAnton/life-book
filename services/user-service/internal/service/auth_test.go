@@ -47,14 +47,14 @@ func TestRegister_ValidationAndNormalization(t *testing.T) {
 		t.Run(tt.name, func(t *testing.T) {
 			regCalled := false
 			reg := &mockRegistrationStore{
-				registerFn: func(ctx context.Context, email, passwordHash, tokenHash string, tokenExpiresAt time.Time) (*model.RegistrationResult, error) {
+				registerFn: func(ctx context.Context, params repository.CreateRegistrationParams) (*model.RegistrationResult, error) {
 					regCalled = true
 					return nil, nil
 				},
 			}
 			svc := newTestAuthService(t, &mockUserStore{}, &mockRefreshTokenStore{}, reg)
 
-			_, _, err := svc.Register(context.Background(), tt.email, tt.password)
+			_, _, err := svc.Register(context.Background(), tt.email, tt.password, nil, nil)
 			if !errors.Is(err, tt.wantErr) {
 				t.Fatalf("got err %v, want %v", err, tt.wantErr)
 			}
@@ -70,13 +70,14 @@ func TestRegister_Success_HashesPasswordAndRefreshToken(t *testing.T) {
 	userID := uuid.New()
 
 	reg := &mockRegistrationStore{
-		registerFn: func(ctx context.Context, email, passwordHash, tokenHash string, tokenExpiresAt time.Time) (*model.RegistrationResult, error) {
-			gotEmail = email
-			gotPassHash = passwordHash
-			gotTokenHash = tokenHash
+		registerFn: func(ctx context.Context, params repository.CreateRegistrationParams) (*model.RegistrationResult, error) {
+			gotEmail = params.Email
+			gotPassHash = params.PasswordHash
+			gotTokenHash = params.TokenHash
 			return &model.RegistrationResult{
-				User:  &model.User{ID: userID, Email: email, Role: model.RoleUser, Status: model.StatusActive},
-				Token: &model.RefreshToken{ID: uuid.New(), UserID: userID, TokenHash: tokenHash, ExpiresAt: tokenExpiresAt},
+				User:    &model.User{ID: userID, Email: params.Email, Role: model.RoleUser, Status: model.StatusActive},
+				Token:   &model.RefreshToken{ID: uuid.New(), UserID: userID, TokenHash: params.TokenHash, ExpiresAt: params.TokenExpiresAt},
+				Profile: &model.Profile{ID: uuid.New(), UserID: userID},
 			}, nil
 		},
 	}
@@ -84,7 +85,7 @@ func TestRegister_Success_HashesPasswordAndRefreshToken(t *testing.T) {
 	svc := newTestAuthService(t, &mockUserStore{}, &mockRefreshTokenStore{}, reg)
 	const rawPass = "validpass123"
 
-	user, pair, err := svc.Register(context.Background(), "  USER@Example.COM  ", rawPass)
+	user, pair, err := svc.Register(context.Background(), "  USER@Example.COM  ", rawPass, nil, nil)
 	if err != nil {
 		t.Fatalf("unexpected err: %v", err)
 	}
@@ -113,13 +114,13 @@ func TestRegister_Success_HashesPasswordAndRefreshToken(t *testing.T) {
 
 func TestRegister_UserAlreadyExists(t *testing.T) {
 	reg := &mockRegistrationStore{
-		registerFn: func(ctx context.Context, email, passwordHash, tokenHash string, tokenExpiresAt time.Time) (*model.RegistrationResult, error) {
+		registerFn: func(ctx context.Context, params repository.CreateRegistrationParams) (*model.RegistrationResult, error) {
 			return nil, repository.ErrUserAlreadyExists
 		},
 	}
 	svc := newTestAuthService(t, &mockUserStore{}, &mockRefreshTokenStore{}, reg)
 
-	_, _, err := svc.Register(context.Background(), "user@example.com", "validpass123")
+	_, _, err := svc.Register(context.Background(), "user@example.com", "validpass123", nil, nil)
 	if !errors.Is(err, repository.ErrUserAlreadyExists) {
 		t.Fatalf("got err %v, want ErrUserAlreadyExists", err)
 	}

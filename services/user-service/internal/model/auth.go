@@ -21,6 +21,7 @@ type TokenPair struct {
 }
 
 type RegistrationResult struct {
-	User  *User
-	Token *RefreshToken
+	User    *User
+	Token   *RefreshToken
+	Profile *Profile
 }

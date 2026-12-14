@@ -5,11 +5,13 @@ import (
 	"time"
 
 	"github.com/SidorinAnton/life-book/services/user-service/internal/model"
+	"github.com/SidorinAnton/life-book/services/user-service/internal/repository"
 	"github.com/google/uuid"
 )
 
 // В реальности для генерации моков по интерфейсам используют mockgen или mockery,
 // чтобы руками не поддерживать заглушки при изменении сигнатур.
+// ======================== User ========================
 
 type mockUserStore struct {
 	getByEmailFn      func(ctx context.Context, email string) (*model.User, error)
@@ -37,6 +39,8 @@ func (m *mockUserStore) UpdateLastLogin(ctx context.Context, id uuid.UUID, logge
 	}
 	return m.updateLastLoginFn(ctx, id, loggedInAt)
 }
+
+// ======================== Refresh token ========================
 
 type mockRefreshTokenStore struct {
 	createFn          func(ctx context.Context, userID uuid.UUID, tokenHash string, expiresAt time.Time) (*model.RefreshToken, error)
@@ -88,22 +92,19 @@ func (m *mockRefreshTokenStore) Rotate(
 	return m.rotateFn(ctx, oldTokenHash, userID, newTokenHash, now, expiresAt)
 }
 
+// ======================== Registration ========================
+
 type mockRegistrationStore struct {
-	registerFn func(ctx context.Context, email, passwordHash, tokenHash string, tokenExpiresAt time.Time) (*model.RegistrationResult, error)
+	registerFn func(ctx context.Context, params repository.CreateRegistrationParams) (*model.RegistrationResult, error)
 }
 
-func (m *mockRegistrationStore) RegisterUserWithToken(
-	ctx context.Context,
-	email string,
-	passwordHash string,
-	tokenHash string,
-	tokenExpiresAt time.Time,
-) (*model.RegistrationResult, error) {
+func (m *mockRegistrationStore) RegisterUserWithToken(ctx context.Context, params repository.CreateRegistrationParams) (*model.RegistrationResult, error) {
 	if m.registerFn == nil {
 		return &model.RegistrationResult{
-			User:  &model.User{ID: uuid.New(), Email: email, Role: model.RoleUser, Status: model.StatusActive},
-			Token: &model.RefreshToken{ID: uuid.New()},
+			User:    &model.User{ID: uuid.New(), Email: params.Email, Role: model.RoleUser, Status: model.StatusActive},
+			Token:   &model.RefreshToken{ID: uuid.New()},
+			Profile: &model.Profile{ID: uuid.New()},
 		}, nil
 	}
-	return m.registerFn(ctx, email, passwordHash, tokenHash, tokenExpiresAt)
+	return m.registerFn(ctx, params)
 }

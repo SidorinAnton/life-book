@@ -22,7 +22,7 @@ import (
 // В реальности часто генерируют мок через mockgen
 // go:generate mockgen -source=auth.go -destination=mocks/auth.go
 type AuthService interface {
-	Register(ctx context.Context, email, password string) (*model.User, *model.TokenPair, error)
+	Register(ctx context.Context, email, password string, timezone, locale *string) (*model.User, *model.TokenPair, error)
 	Login(ctx context.Context, email, password string) (*model.User, *model.TokenPair, error)
 	Refresh(ctx context.Context, rawRefreshToken string) (*model.TokenPair, error)
 	Logout(ctx context.Context, rawRefreshToken string) error
@@ -45,7 +45,7 @@ func NewAuthServer(auth AuthService, log *slog.Logger) *AuthServer {
 
 // Register — создание пользователя + выдача access/refresh.
 func (s *AuthServer) Register(ctx context.Context, req *pb.RegisterRequest) (*pb.AuthResponse, error) {
-	user, tokens, err := s.auth.Register(ctx, req.GetEmail(), req.GetPassword())
+	user, tokens, err := s.auth.Register(ctx, req.GetEmail(), req.GetPassword(), req.Timezone, req.Locale)
 	if err != nil {
 		return nil, s.mapError(ctx, err, "register")
 	}

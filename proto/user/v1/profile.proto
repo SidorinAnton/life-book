@@ -1,0 +1,44 @@
+syntax = "proto3";
+
+package user.v1;
+
+option go_package = "github.com/SidorinAnton/life-book/proto/user/v1;userv1";
+
+service ProfileService {
+  rpc GetProfile(GetProfileRequest) returns (ProfileResponse);
+  rpc UpdateProfile(UpdateProfileRequest) returns (ProfileResponse);
+}
+
+message GetProfileRequest {}
+
+message UpdateProfileRequest {
+  optional string display_name      = 1;
+  optional string avatar_url        = 2;
+  optional string birth_date        = 3; // YYYY-MM-DD
+  optional string sex               = 4;
+  optional double height_cm         = 5;
+  optional string timezone          = 6;
+  optional string locale            = 7;
+  optional int32  daily_kcal_target = 8;
+  optional double ideal_weight_kg   = 9;
+  optional string activity_level    = 10;
+}
+
+message Profile {
+  string          id                = 1;
+  string          user_id           = 2;
+  string          display_name      = 3;
+  optional string avatar_url        = 4;
+  optional string birth_date        = 5; // YYYY-MM-DD
+  optional string sex               = 6;
+  optional double height_cm         = 7;
+  string          timezone          = 8;
+  string          locale            = 9;
+  optional int32  daily_kcal_target = 10;
+  optional double ideal_weight_kg   = 11;
+  optional string activity_level    = 12;
+}
+
+message ProfileResponse {
+  Profile profile = 1;
+}

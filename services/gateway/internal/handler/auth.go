@@ -35,8 +35,10 @@ func NewAuthHandler(auth AuthClient, log *slog.Logger) *AuthHandler {
 // ======= HTTP-DTO (контракт с фронтом, НЕ совпадает с pb.*) =======
 
 type credentialsBody struct {
-	Email    string `json:"email"`
-	Password string `json:"password"`
+	Email    string  `json:"email"`
+	Password string  `json:"password"`
+	Timezone *string `json:"timezone,omitempty"`
+	Locale   *string `json:"locale,omitempty"`
 }
 
 type refreshBody struct {
@@ -108,6 +110,8 @@ func (h *AuthHandler) Register(w http.ResponseWriter, r *http.Request) {
 	resp, err := h.auth.Register(r.Context(), &pb.RegisterRequest{
 		Email:    body.Email,
 		Password: body.Password,
+		Timezone: body.Timezone,
+		Locale:   body.Locale,
 	})
 	if err != nil {
 		h.writeGRPCError(w, r, err)

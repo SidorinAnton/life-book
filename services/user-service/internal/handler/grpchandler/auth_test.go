@@ -20,14 +20,14 @@ import (
 
 // В реальности моки для интерфейсов вроде AuthService генерируют через mockgen или mockery
 type mockAuthService struct {
-	registerFn func(ctx context.Context, email, password string) (*model.User, *model.TokenPair, error)
+	registerFn func(ctx context.Context, email, password string, timezone, locale *string) (*model.User, *model.TokenPair, error)
 	loginFn    func(ctx context.Context, email, password string) (*model.User, *model.TokenPair, error)
 	refreshFn  func(ctx context.Context, rawRefreshToken string) (*model.TokenPair, error)
 	logoutFn   func(ctx context.Context, rawRefreshToken string) error
 }
 
-func (m *mockAuthService) Register(ctx context.Context, email, password string) (*model.User, *model.TokenPair, error) {
-	return m.registerFn(ctx, email, password)
+func (m *mockAuthService) Register(ctx context.Context, email, password string, timezone, locale *string) (*model.User, *model.TokenPair, error) {
+	return m.registerFn(ctx, email, password, timezone, locale)
 }
 
 func (m *mockAuthService) Login(ctx context.Context, email, password string) (*model.User, *model.TokenPair, error) {
@@ -53,7 +53,7 @@ func TestAuthServer_Register_Success(t *testing.T) {
 	now := time.Now().UTC()
 
 	svc := &mockAuthService{
-		registerFn: func(ctx context.Context, email, password string) (*model.User, *model.TokenPair, error) {
+		registerFn: func(ctx context.Context, email, password string, timezone, locale *string) (*model.User, *model.TokenPair, error) {
 			if email != "user@example.com" || password != "secret123" {
 				t.Errorf("unexpected credentials passed to service: email=%q password=%q", email, password)
 			}
@@ -201,7 +201,7 @@ func TestAuthServer_ErrorMapping(t *testing.T) {
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
 			svc := &mockAuthService{
-				registerFn: func(ctx context.Context, email, password string) (*model.User, *model.TokenPair, error) {
+				registerFn: func(ctx context.Context, email, password string, timezone, locale *string) (*model.User, *model.TokenPair, error) {
 					return nil, nil, tt.svcErr
 				},
 			}

@@ -40,13 +40,7 @@ type RefreshTokenStore interface {
 }
 
 type UserRegistrationStore interface {
-	RegisterUserWithToken(
-		ctx context.Context,
-		email string,
-		passwordHash string,
-		tokenHash string,
-		tokenExpiresAt time.Time,
-	) (*model.RegistrationResult, error)
+	RegisterUserWithToken(ctx context.Context, params repository.CreateRegistrationParams) (*model.RegistrationResult, error)
 }
 
 type AuthConfig struct {
@@ -86,29 +80,94 @@ func isUserAllowed(u *model.User) bool {
 	return true
 }
 
-func (s *AuthService) Register(ctx context.Context, email, password string) (*model.User, *model.TokenPair, error) {
+var allowedLocales = map[string]struct{}{
+	"ru": {},
+	"en": {},
+}
+
+func normalizeAndValidateTimezone(tz *string) (*string, error) {
+	if tz == nil {
+		return nil, nil
+	}
+	clean := strings.TrimSpace(*tz)
+	if clean == "" {
+		return nil, fmt.Errorf("%w: timezone cannot be empty", ErrInvalidInput)
+	}
+	if _, err := time.LoadLocation(clean); err != nil {
+		return nil, fmt.Errorf("%w: invalid timezone", ErrInvalidInput)
+	}
+	return &clean, nil
+}
+
+func normalizeAndValidateLocale(locale *string) (*string, error) {
+	if locale == nil {
+		return nil, nil
+	}
+	clean := strings.ToLower(strings.TrimSpace(*locale))
+	if clean == "" {
+		return nil, fmt.Errorf("%w: locale cannot be empty", ErrInvalidInput)
+	}
+	var defaultLang string = "en"
+	normalizedTag := strings.ReplaceAll(clean, "_", "-")
+	lang := strings.Split(normalizedTag, "-")[0]
+	if _, ok := allowedLocales[lang]; !ok {
+		return &defaultLang, nil
+	}
+	return &lang, nil
+}
+
+func (s *AuthService) Register(
+	ctx context.Context,
+	email string,
+	password string,
+	timezone *string,
+	locale *string,
+) (*model.User, *model.TokenPair, error) {
+	// 1. Валидируем и нормализуем email
 	normalizedEmail, err := normalizeAndValidateEmail(email)
 	if err != nil {
 		return nil, nil, err
 	}
+
+	// 2. Проверяем и хэшируем пароль
 	if len(password) < 8 {
 		return nil, nil, fmt.Errorf("%w: password must be at least 8 characters", ErrInvalidInput)
 	}
-
 	hash, err := bcrypt.GenerateFromPassword([]byte(password), s.cfg.BcryptCost)
 	if err != nil {
 		return nil, nil, fmt.Errorf("hash password: %w", err)
 	}
 
+	// 3. Валидируем и нормализуем опциональные timezone и locale
+	normalizedTZ, err := normalizeAndValidateTimezone(timezone)
+	if err != nil {
+		return nil, nil, err
+	}
+	normalizedLocale, err := normalizeAndValidateLocale(locale)
+	if err != nil {
+		return nil, nil, err
+	}
+
+	// 4. Генерирум Refresh токен
 	rawRefresh, err := generateRandomToken(32)
 	if err != nil {
 		return nil, nil, fmt.Errorf("generate refresh token: %w", err)
 	}
+	now := time.Now().UTC()
 	refreshHash := s.HashRefreshToken(rawRefresh)
-	refreshExpiresAt := time.Now().Add(s.cfg.RefreshTTL)
+	refreshExpiresAt := now.Add(s.cfg.RefreshTTL)
 
+	// 5. Атомарно создаём пользователя, refresh-токен и стартовый профиль в БД
 	result, err := s.register.RegisterUserWithToken(
-		ctx, normalizedEmail, string(hash), refreshHash, refreshExpiresAt,
+		ctx,
+		repository.CreateRegistrationParams{
+			Email:          normalizedEmail,
+			PasswordHash:   string(hash),
+			Timezone:       normalizedTZ,
+			Locale:         normalizedLocale,
+			TokenHash:      refreshHash,
+			TokenExpiresAt: refreshExpiresAt,
+		},
 	)
 	if err != nil {
 		if errors.Is(err, repository.ErrUserAlreadyExists) {
@@ -117,6 +176,7 @@ func (s *AuthService) Register(ctx context.Context, email, password string) (*mo
 		return nil, nil, fmt.Errorf("register user: %w", err)
 	}
 
+	// 6. Генерируем access JWT после успешного создания пользователя
 	accessToken, err := s.GenerateAccessToken(result.User.ID, result.User.Role)
 	if err != nil {
 		return nil, nil, fmt.Errorf("generate access token: %w", err)
@@ -171,7 +231,7 @@ func (s *AuthService) Refresh(ctx context.Context, rawRefreshToken string) (*mod
 	}
 
 	now := time.Now().UTC()
-	
+
 	oldHash := s.HashRefreshToken(rawRefreshToken)
 	existing, err := s.tokens.GetByHash(ctx, oldHash)
 	if err != nil {
