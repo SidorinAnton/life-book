@@ -97,13 +97,21 @@ func (r *UserRegistrationRepository) RegisterUserWithToken(ctx context.Context, 
 		return nil, fmt.Errorf("insert profile: %w", err)
 	}
 
+	// 4. Создаём стартовые настройки  1:1 с пользователем.
+	const insertSettings = `INSERT INTO settings (user_id) VALUES ($1) RETURNING ` + settingsColumns
+	settings, err := scanSettings(tx.QueryRow(ctx, insertSettings, user.ID))
+	if err != nil {
+		return nil, fmt.Errorf("insert settings: %w", err)
+	}
+
 	if err = tx.Commit(ctx); err != nil {
 		return nil, fmt.Errorf("commit registration tx: %w", err)
 	}
 
 	return &model.RegistrationResult{
-		User:    user,
-		Token:   rt,
-		Profile: profile,
+		User:     user,
+		Token:    rt,
+		Profile:  profile,
+		Settings: settings,
 	}, nil
 }

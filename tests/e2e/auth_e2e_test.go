@@ -259,12 +259,21 @@ func TestAuthFlow_RegisterLoginRefreshLogout(t *testing.T) {
 		t.Fatalf("active refresh tokens after register: got %d, want 1", tokenCount)
 	}
 
+	// Проверяем, что создался профиль
 	var tz, locale string
 	if err := env.pool.QueryRow(ctx, `SELECT timezone, locale FROM profiles WHERE user_id = $1`, registered.User.ID).Scan(&tz, &locale); err != nil {
-		t.Fatalf("count refresh tokens: %v", err)
+		t.Fatalf("query profiles from postgres: %v", err)
 	}
 	if tz != "America/New_York" || locale != "en" {
 		t.Fatalf("incorrect profile tz=%q or locale=%q", tz, locale)
+	}
+	// Проверяем, что создались настройки
+	var units, privacy string
+	if err := env.pool.QueryRow(ctx, `SELECT units, privacy FROM settings WHERE user_id = $1`, registered.User.ID).Scan(&units, &privacy); err != nil {
+		t.Fatalf("query settings from postgres: %v", err)
+	}
+	if units != "metric" || privacy != "private" {
+		t.Fatalf("incorrect settings metric=%q or privacy=%q", units, privacy)
 	}
 
 	// Повторная регистрация того же email должна вернуть 409 Conflict.

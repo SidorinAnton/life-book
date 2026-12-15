@@ -52,6 +52,7 @@ func main() {
 	tokenRepo := repository.NewRefreshTokenRepository(pool)
 	regRepo := repository.NewUserRegistrationRepository(pool)
 	profileRepo := repository.NewProfileRepository(pool)
+	settingsRepo := repository.NewSettingsRepository(pool)
 
 	// 3. Сервис
 	authSvc := service.NewAuthService(userRepo, tokenRepo, regRepo, service.AuthConfig{
@@ -62,6 +63,7 @@ func main() {
 		BcryptCost:    0, // defaultCost
 	})
 	profileSvc := service.NewProfileService(profileRepo, userRepo)
+	settingsSvc := service.NewSettingsService(settingsRepo, userRepo)
 
 	// 4. gRPC-сервер с перехватчиками
 	grpcSrv := grpc.NewServer(
@@ -80,6 +82,7 @@ func main() {
 
 	pb.RegisterAuthServiceServer(grpcSrv, grpchandler.NewAuthServer(authSvc, log))
 	pb.RegisterProfileServiceServer(grpcSrv, grpchandler.NewProfileServer(profileSvc, log))
+	pb.RegisterSettingsServiceServer(grpcSrv, grpchandler.NewSettingsServer(settingsSvc, log))
 
 	// 5. HTTP-сервер для healthz, readyz, metrics
 	mux := http.NewServeMux()

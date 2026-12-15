@@ -1,0 +1,70 @@
+syntax = "proto3";
+
+package user.v1;
+
+import "google/protobuf/timestamp.proto";
+
+option go_package = "github.com/SidorinAnton/life-book/proto/user/v1;userv1";
+
+service SettingsService {
+  rpc GetSettings(GetSettingsRequest) returns (SettingsResponse);
+  rpc UpdateSettings(UpdateSettingsRequest) returns (SettingsResponse);
+}
+
+message GetSettingsRequest {}
+
+message NotificationChannels {
+  bool telegram = 1;
+  bool push     = 2;
+  bool email    = 3;
+}
+
+message Settings {
+  string                    id                     = 1;
+  string                    user_id                = 2;
+  bool                      notifications_enabled  = 3;
+  NotificationChannels      notification_channels  = 4;
+  optional string           telegram_chat_id       = 5;
+  bool                      dnd_enabled            = 6;
+  optional int32            dnd_start_minutes      = 7;
+  optional int32            dnd_end_minutes        = 8;
+  optional int32            ritual_morning_minutes = 9;
+  optional int32            ritual_evening_minutes = 10;
+  optional int32            ritual_weekly_day      = 11;
+  string                    units                  = 12;
+  string                    privacy                = 13;
+  google.protobuf.Timestamp created_at             = 14;
+  google.protobuf.Timestamp updated_at             = 15;
+}
+
+message UpdateSettingsRequest {
+  optional bool                 notifications_enabled = 1;
+  optional NotificationChannels notification_channels = 2;
+
+  optional string telegram_chat_id       = 3;
+  optional bool   clear_telegram_chat_id = 4;
+
+  optional bool dnd_enabled = 5;
+
+  optional int32 dnd_start_minutes       = 6;
+  optional bool  clear_dnd_start_minutes = 7;
+
+  optional int32 dnd_end_minutes       = 8;
+  optional bool  clear_dnd_end_minutes = 9;
+
+  optional int32 ritual_morning_minutes       = 10;
+  optional bool  clear_ritual_morning_minutes = 11;
+
+  optional int32 ritual_evening_minutes       = 12;
+  optional bool  clear_ritual_evening_minutes = 13;
+  
+  optional int32 ritual_weekly_day       = 14;
+  optional bool  clear_ritual_weekly_day = 15;
+
+  optional string units   = 16;
+  optional string privacy = 17;
+}
+
+message SettingsResponse {
+  Settings settings = 1;
+}

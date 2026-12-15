@@ -53,6 +53,45 @@ CREATE TABLE IF NOT EXISTS profiles (
     CONSTRAINT chk_profiles_activity_level CHECK (activity_level IS NULL OR activity_level IN ('sedentary', 'light', 'moderate', 'active'))
 );
 
+CREATE TABLE IF NOT EXISTS settings (
+    id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+    user_id UUID NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+    notifications_enabled BOOLEAN NOT NULL DEFAULT FALSE,
+    notification_channels JSONB NOT NULL DEFAULT '{"telegram": false, "push": false, "email": false}'::jsonb,
+    telegram_chat_id TEXT,
+    dnd_enabled BOOLEAN NOT NULL DEFAULT FALSE,
+    dnd_start_minutes SMALLINT,
+    dnd_end_minutes SMALLINT,
+    ritual_morning_minutes SMALLINT,
+    ritual_evening_minutes SMALLINT,
+    ritual_weekly_day SMALLINT,
+    units TEXT NOT NULL DEFAULT 'metric',
+    privacy TEXT NOT NULL DEFAULT 'private',
+    created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+    updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+
+    CONSTRAINT uq_settings_user_id UNIQUE (user_id),
+    CONSTRAINT chk_settings_notification_channels_obj CHECK (jsonb_typeof(notification_channels) = 'object'),
+    CONSTRAINT chk_settings_dnd_start_minutes CHECK (
+        dnd_start_minutes IS NULL OR (dnd_start_minutes BETWEEN 0 AND 1439)
+    ),
+    CONSTRAINT chk_settings_dnd_end_minutes CHECK (
+        dnd_end_minutes IS NULL OR (dnd_end_minutes BETWEEN 0 AND 1439)
+    ),
+    CONSTRAINT chk_settings_ritual_morning_minutes CHECK (
+        ritual_morning_minutes IS NULL OR (ritual_morning_minutes BETWEEN 0 AND 1439)
+    ),
+    CONSTRAINT chk_settings_ritual_evening_minutes CHECK (
+        ritual_evening_minutes IS NULL OR (ritual_evening_minutes BETWEEN 0 AND 1439)
+    ),
+    CONSTRAINT chk_settings_ritual_weekly_day CHECK (
+        ritual_weekly_day IS NULL OR (ritual_weekly_day BETWEEN 1 AND 7)
+    ),
+    CONSTRAINT chk_settings_units CHECK (units IN ('metric', 'imperial')),
+    CONSTRAINT chk_settings_privacy CHECK (privacy IN ('private', 'public', 'shared'))
+);
+
+
 CREATE INDEX IF NOT EXISTS idx_users_non_user_role
     ON users (role)
     WHERE role <> 'user';
@@ -61,12 +100,18 @@ CREATE INDEX IF NOT EXISTS idx_refresh_tokens_user_id ON refresh_tokens(user_id)
 
 CREATE INDEX IF NOT EXISTS idx_profiles_user_id ON profiles(user_id);
 
+CREATE INDEX IF NOT EXISTS idx_settings_user_id ON settings(user_id);
+
 -- +goose Down
+DROP INDEX IF EXISTS idx_settings_user_id;
+
 DROP INDEX IF EXISTS idx_profiles_user_id;
 
 DROP INDEX IF EXISTS idx_refresh_tokens_user_id;
 
 DROP INDEX IF EXISTS idx_users_non_user_role;
+
+DROP TABLE IF EXISTS settings;
 
 DROP TABLE IF EXISTS profiles;
 
