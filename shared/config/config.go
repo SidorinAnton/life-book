@@ -3,6 +3,7 @@ package config
 import (
 	"fmt"
 	"os"
+	"strconv"
 	"strings"
 	"time"
 )
@@ -22,6 +23,18 @@ func MustString(key string) (string, error) {
 		return "", fmt.Errorf("missing required env var %s", key)
 	}
 	return v, nil
+}
+
+func Int(key string, fallback int) (int, error) {
+	v := String(key, "")
+	if v == "" {
+		return fallback, nil
+	}
+	n, err := strconv.Atoi(v)
+	if err != nil {
+		return 0, fmt.Errorf("invalid int env var %s: %w", key, err)
+	}
+	return n, nil
 }
 
 func Duration(key string, fallback time.Duration) time.Duration {
@@ -49,18 +62,6 @@ func PostgresDSN(prefix string) string {
 	sslmode := String(prefix+"_DB_SSLMODE", "disable")
 	return fmt.Sprintf("postgres://%s:%s@%s:%s/%s?sslmode=%s", user, pass, host, port, name, sslmode)
 }
-
-// func Int(key string, fallback int) (int, error) {
-// 	v := String(key, "")
-// 	if v == "" {
-// 		return fallback, nil
-// 	}
-// 	n, err := strconv.Atoi(v)
-// 	if err != nil {
-// 		return 0, fmt.Errorf("invalid int env var %s: %w", key, err)
-// 	}
-// 	return n, nil
-// }
 
 // func Bool(key string, fallback bool) (bool, error) {
 // 	v := String(key, "")
