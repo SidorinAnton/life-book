@@ -95,23 +95,18 @@ func (s *AuthServer) Logout(ctx context.Context, req *pb.LogoutRequest) (*pb.Log
 // и в CLI. Транспортный слой — единственное место, где есть status.Code.
 func (s *AuthServer) mapError(ctx context.Context, err error, op string) error {
 	switch {
-	case errors.Is(err, service.ErrInvalidInput):
-		return status.Error(codes.InvalidArgument, err.Error())
 	case errors.Is(err, repository.ErrUserAlreadyExists):
 		return status.Error(codes.AlreadyExists, "user already exists")
 	case errors.Is(err, service.ErrInvalidCredentials):
 		return status.Error(codes.Unauthenticated, "invalid email or password")
 	case errors.Is(err, service.ErrInvalidToken):
 		return status.Error(codes.Unauthenticated, "invalid or expired token")
-	case errors.Is(err, service.ErrUserBlocked):
-		return status.Error(codes.PermissionDenied, "user is blocked")
 	default:
-		s.log.ErrorContext(ctx, "unhandled error", "op", op, "err", err)
-		return grpcx.MapError(err) // общие кейсы (canceled, deadline, internal)
+		return grpcx.MapError(err)
 	}
 }
 
-// --- мапперы домен → proto ---
+// --- мапперы домен -> proto ---
 
 func toAuthResponse(u *model.User, t *model.TokenPair) *pb.AuthResponse {
 	return &pb.AuthResponse{

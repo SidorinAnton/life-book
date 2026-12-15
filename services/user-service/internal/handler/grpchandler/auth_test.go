@@ -13,6 +13,7 @@ import (
 	"github.com/SidorinAnton/life-book/services/user-service/internal/model"
 	"github.com/SidorinAnton/life-book/services/user-service/internal/repository"
 	"github.com/SidorinAnton/life-book/services/user-service/internal/service"
+	"github.com/SidorinAnton/life-book/shared/shaerrors"
 	"github.com/google/uuid"
 	"google.golang.org/grpc/codes"
 	"google.golang.org/grpc/status"
@@ -167,7 +168,7 @@ func TestAuthServer_ErrorMapping(t *testing.T) {
 	}{
 		{
 			name:     "invalid input -> InvalidArgument",
-			svcErr:   service.ErrInvalidInput,
+			svcErr:   shaerrors.ErrInvalidInput,
 			wantCode: codes.InvalidArgument,
 		},
 		{
@@ -187,7 +188,7 @@ func TestAuthServer_ErrorMapping(t *testing.T) {
 		},
 		{
 			name:     "user blocked -> PermissionDenied",
-			svcErr:   service.ErrUserBlocked,
+			svcErr:   shaerrors.ErrUserBlocked,
 			wantCode: codes.PermissionDenied,
 		},
 		{

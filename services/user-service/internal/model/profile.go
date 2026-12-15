@@ -32,7 +32,7 @@ type Profile struct {
 	HeightCM        *float64              `json:"height_cm,omitempty"`
 	Timezone        string                `json:"timezone"`
 	Locale          string                `json:"locale"`
-	DailyKcalTarget *int                  `json:"daily_kcal_target,omitempty"`
+	DailyKcalTarget *int32                `json:"daily_kcal_target,omitempty"`
 	IdealWeightKG   *float64              `json:"ideal_weight_kg,omitempty"`
 	ActivityLevel   *ProfileActivityLevel `json:"activity_level,omitempty"`
 	CreatedAt       time.Time             `json:"created_at"`

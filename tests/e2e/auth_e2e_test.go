@@ -221,6 +221,8 @@ func TestAuthFlow_RegisterLoginRefreshLogout(t *testing.T) {
 	regResp := env.postJSON(t, "/api/v1/auth/register", map[string]string{
 		"email":    email,
 		"password": password,
+		"timezone": "America/New_York",
+		"locale":   "en-EN",
 	})
 	defer regResp.Body.Close()
 
@@ -255,6 +257,14 @@ func TestAuthFlow_RegisterLoginRefreshLogout(t *testing.T) {
 	}
 	if tokenCount != 1 {
 		t.Fatalf("active refresh tokens after register: got %d, want 1", tokenCount)
+	}
+
+	var tz, locale string
+	if err := env.pool.QueryRow(ctx, `SELECT timezone, locale FROM profiles WHERE user_id = $1`, registered.User.ID).Scan(&tz, &locale); err != nil {
+		t.Fatalf("count refresh tokens: %v", err)
+	}
+	if tz != "America/New_York" || locale != "en" {
+		t.Fatalf("incorrect profile tz=%q or locale=%q", tz, locale)
 	}
 
 	// Повторная регистрация того же email должна вернуть 409 Conflict.

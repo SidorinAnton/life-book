@@ -13,6 +13,7 @@ import (
 
 	"github.com/SidorinAnton/life-book/services/user-service/internal/model"
 	"github.com/SidorinAnton/life-book/services/user-service/internal/repository"
+	"github.com/SidorinAnton/life-book/shared/shaerrors"
 	"github.com/golang-jwt/jwt/v5"
 	"github.com/google/uuid"
 	"golang.org/x/crypto/bcrypt"
@@ -20,9 +21,7 @@ import (
 
 var (
 	ErrInvalidCredentials = errors.New("invalid email or password")
-	ErrInvalidInput       = errors.New("invalid input")
 	ErrInvalidToken       = errors.New("invalid or expired token")
-	ErrUserBlocked        = errors.New("user is blocked")
 )
 
 type UserStore interface {
@@ -80,42 +79,6 @@ func isUserAllowed(u *model.User) bool {
 	return true
 }
 
-var allowedLocales = map[string]struct{}{
-	"ru": {},
-	"en": {},
-}
-
-func normalizeAndValidateTimezone(tz *string) (*string, error) {
-	if tz == nil {
-		return nil, nil
-	}
-	clean := strings.TrimSpace(*tz)
-	if clean == "" {
-		return nil, fmt.Errorf("%w: timezone cannot be empty", ErrInvalidInput)
-	}
-	if _, err := time.LoadLocation(clean); err != nil {
-		return nil, fmt.Errorf("%w: invalid timezone", ErrInvalidInput)
-	}
-	return &clean, nil
-}
-
-func normalizeAndValidateLocale(locale *string) (*string, error) {
-	if locale == nil {
-		return nil, nil
-	}
-	clean := strings.ToLower(strings.TrimSpace(*locale))
-	if clean == "" {
-		return nil, fmt.Errorf("%w: locale cannot be empty", ErrInvalidInput)
-	}
-	var defaultLang string = "en"
-	normalizedTag := strings.ReplaceAll(clean, "_", "-")
-	lang := strings.Split(normalizedTag, "-")[0]
-	if _, ok := allowedLocales[lang]; !ok {
-		return &defaultLang, nil
-	}
-	return &lang, nil
-}
-
 func (s *AuthService) Register(
 	ctx context.Context,
 	email string,
@@ -131,7 +94,7 @@ func (s *AuthService) Register(
 
 	// 2. Проверяем и хэшируем пароль
 	if len(password) < 8 {
-		return nil, nil, fmt.Errorf("%w: password must be at least 8 characters", ErrInvalidInput)
+		return nil, nil, fmt.Errorf("%w: password must be at least 8 characters", shaerrors.ErrInvalidInput)
 	}
 	hash, err := bcrypt.GenerateFromPassword([]byte(password), s.cfg.BcryptCost)
 	if err != nil {
@@ -208,7 +171,7 @@ func (s *AuthService) Login(ctx context.Context, email, password string) (*model
 	}
 
 	if !isUserAllowed(user) {
-		return nil, nil, ErrUserBlocked
+		return nil, nil, shaerrors.ErrUserBlocked
 	}
 
 	now := time.Now()
@@ -264,7 +227,7 @@ func (s *AuthService) Refresh(ctx context.Context, rawRefreshToken string) (*mod
 		return nil, fmt.Errorf("get user for refresh: %w", err)
 	}
 	if !isUserAllowed(user) {
-		return nil, ErrUserBlocked
+		return nil, shaerrors.ErrUserBlocked
 	}
 
 	newRawToken, err := generateRandomToken(32)
@@ -373,7 +336,7 @@ func generateRandomToken(numBytes int) (string, error) {
 func normalizeAndValidateEmail(email string) (string, error) {
 	clean := strings.ToLower(strings.TrimSpace(email))
 	if clean == "" || !strings.Contains(clean, "@") || !strings.Contains(clean, ".") {
-		return "", fmt.Errorf("%w: invalid email", ErrInvalidInput)
+		return "", fmt.Errorf("%w: invalid email", shaerrors.ErrInvalidInput)
 	}
 	return clean, nil
 }

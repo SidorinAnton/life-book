@@ -8,6 +8,7 @@ import (
 
 	"github.com/SidorinAnton/life-book/services/user-service/internal/model"
 	"github.com/SidorinAnton/life-book/services/user-service/internal/repository"
+	"github.com/SidorinAnton/life-book/shared/shaerrors"
 	"github.com/google/uuid"
 	"golang.org/x/crypto/bcrypt"
 )
@@ -37,10 +38,10 @@ func TestRegister_ValidationAndNormalization(t *testing.T) {
 		password string
 		wantErr  error
 	}{
-		{name: "empty email", email: "", password: "validpass123", wantErr: ErrInvalidInput},
-		{name: "no @", email: "invalid", password: "validpass123", wantErr: ErrInvalidInput},
-		{name: "no dot", email: "user@localhost", password: "validpass123", wantErr: ErrInvalidInput},
-		{name: "short password", email: "user@example.com", password: "1234567", wantErr: ErrInvalidInput},
+		{name: "empty email", email: "", password: "validpass123", wantErr: shaerrors.ErrInvalidInput},
+		{name: "no @", email: "invalid", password: "validpass123", wantErr: shaerrors.ErrInvalidInput},
+		{name: "no dot", email: "user@localhost", password: "validpass123", wantErr: shaerrors.ErrInvalidInput},
+		{name: "short password", email: "user@example.com", password: "1234567", wantErr: shaerrors.ErrInvalidInput},
 	}
 
 	for _, tt := range tests {
@@ -176,7 +177,7 @@ func TestLogin_Cases(t *testing.T) {
 					return &model.User{ID: blockedUserID, Email: email, PasswordHash: validHash, Status: model.StatusBlocked}, nil
 				},
 			},
-			wantErr: ErrUserBlocked,
+			wantErr: shaerrors.ErrUserBlocked,
 		},
 		{
 			name:  "valid login updates last login and issues tokens",

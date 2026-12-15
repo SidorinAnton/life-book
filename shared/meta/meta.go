@@ -2,7 +2,11 @@ package meta
 
 import (
 	"context"
+	"fmt"
+	"strings"
 
+	"github.com/SidorinAnton/life-book/shared/shaerrors"
+	"github.com/google/uuid"
 	"google.golang.org/grpc/metadata"
 )
 
@@ -39,6 +43,20 @@ func RequestIDFromContext(ctx context.Context) (string, bool) {
 func WithUserID(ctx context.Context, userID string) context.Context {
 	return context.WithValue(ctx, userIDCtxKey{}, userID)
 }
+
+
+func ExtractUserID(ctx context.Context) (uuid.UUID, error) {
+	rawID, ok := UserIDFromContext(ctx)
+	if !ok || strings.TrimSpace(rawID) == "" {
+		return uuid.Nil, fmt.Errorf("%w: missing user_id in context", shaerrors.ErrInvalidInput)
+	}
+	id, err := uuid.Parse(rawID)
+	if err != nil {
+		return uuid.Nil, fmt.Errorf("%w: invalid user_id format", shaerrors.ErrInvalidInput)
+	}
+	return id, nil
+}
+
 
 // Достаёт user_id из context
 func UserIDFromContext(ctx context.Context) (string, bool) {
