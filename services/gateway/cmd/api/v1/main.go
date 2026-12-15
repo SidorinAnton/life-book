@@ -61,9 +61,11 @@ func main() {
 	// User-Service
 	userSvcAuthClient := pb.NewAuthServiceClient(connUserSvc)
 	userSvcProfileClient := pb.NewProfileServiceClient(connUserSvc)
+	userSvcSettingsClient := pb.NewSettingsServiceClient(connUserSvc)
 
 	authHandler := handler.NewAuthHandler(userSvcAuthClient, log)
 	profileHandler := handler.NewProfileHandler(userSvcProfileClient, log)
+	settingsHandler := handler.NewSettingsHandler(userSvcSettingsClient, log)
 
 	// 3. Маршруты
 	// Для healthz, readyz, metrics
@@ -89,6 +91,8 @@ func main() {
 	protected := http.NewServeMux()
 	protected.HandleFunc("GET /api/v1/users/me", profileHandler.Get)
 	protected.HandleFunc("PATCH /api/v1/users/me", profileHandler.PatchUpdate)
+	protected.HandleFunc("GET /api/v1/users/me/setttings", settingsHandler.Get)
+	protected.HandleFunc("PATCH /api/v1/users/me/settings", settingsHandler.PatchUpdate)
 
 	mux.Handle("/api/v1/users", middleware.JWTAuth(accessSecret)(protected))
 
