@@ -16,6 +16,7 @@ import (
 	"github.com/SidorinAnton/life-book/shared/grpcx"
 	"github.com/SidorinAnton/life-book/shared/httpx"
 	"github.com/SidorinAnton/life-book/shared/logger"
+	sharedredis "github.com/SidorinAnton/life-book/shared/redis"
 	"github.com/SidorinAnton/life-book/shared/server"
 	"google.golang.org/grpc"
 	"google.golang.org/grpc/credentials/insecure"
@@ -32,7 +33,21 @@ func main() {
 	httpAddr := config.String("GATEWAY_HTTP_ADDR", ":8080")
 	userSvcGrpcAddr := config.String("USER_SERVICE_GRPC_ADDR", "localhost:50051")
 
+	redisAddr := config.String("GATEWAY_REDIS_ADDR", "localhost:6379")
+	redisPassword := config.String("GATEWAY_REDIS_PASSWORD", "")
+	redisDB, err := config.Int("GATEWAY_REDIS_DB", 0)
+
 	log := logger.New(env, logLevel)
+	if err != nil {
+		log.Error("invalid redis db config", "err", err)
+		os.Exit(1)
+	}
+
+	rateLimitRPS, err := config.Int("RATE_LIMIT_RPS", 20)
+	if err != nil {
+		log.Error("invalid rate limit rps config", "err", err)
+		os.Exit(1)
+	}
 
 	accessSecret, err := config.MustString("JWT_ACCESS_SECRET")
 	if err != nil {
@@ -40,11 +55,14 @@ func main() {
 		os.Exit(1)
 	}
 
-	// 1. gRPC-соединение
-	//    Одно на всё приложение — gRPC держит пул HTTP/2-стримов поверх TCP.
+	// Контекст жизненного цикла приложения — нужен для стартовых проверок и graceful shutdown.
+	ctx, stop := signal.NotifyContext(context.Background(), syscall.SIGINT, syscall.SIGTERM)
+	defer stop()
+
+	// 1. Подключения к инфраструктуре (gRPC и Redis)
 	//    В реальности: insecure только для локальной разработки; в проде — TLS/mTLS,
 	//    а в K8s — ещё и с балансировкой (grpc.WithDefaultServiceConfig + round_robin).
-	//
+
 	// User-Service
 	connUserSvc, err := grpc.NewClient(
 		userSvcGrpcAddr,
@@ -56,6 +74,21 @@ func main() {
 		os.Exit(1)
 	}
 	defer connUserSvc.Close()
+
+	redisClient, err := sharedredis.NewClient(ctx, sharedredis.RedisConfig{
+		Addr:     redisAddr,
+		Password: redisPassword,
+		DB:       redisDB,
+	})
+	if err != nil {
+		log.Error("failed to connect to redis", "addr", redisAddr, "err", err)
+		os.Exit(1)
+	}
+	defer func() {
+		if closeErr := redisClient.Close(); closeErr != nil {
+			log.Warn("failed to close redis client", "err", closeErr)
+		}
+	}()
 
 	// 2. Клиенты и Хендлеры
 	// User-Service
@@ -75,8 +108,15 @@ func main() {
 		_, _ = w.Write([]byte("ok"))
 	})
 	mux.HandleFunc("GET /readyz", func(w http.ResponseWriter, r *http.Request) {
-		// PING services (may be GET /readyz)
-		// PING redis for rate limit
+		pingCtx, cancel := context.WithTimeout(r.Context(), 2*time.Second)
+		defer cancel()
+
+		if err := redisClient.Ping(pingCtx).Err(); err != nil {
+			log.WarnContext(r.Context(), "readiness check failed: redis ping error", "err", err)
+			httpx.WriteError(w, r, http.StatusServiceUnavailable, "not_ready", "redis is unavailable")
+			return
+		}
+
 		w.WriteHeader(http.StatusOK)
 		_, _ = w.Write([]byte("ok"))
 	})
@@ -96,9 +136,16 @@ func main() {
 
 	mux.Handle("/api/v1/users/", middleware.JWTAuth(accessSecret)(protected))
 
-	// 4. Общая обвязка: RequestID снаружи (чтобы логгер и JWT видели request_id),
-	//    потом Logging, потом Recovery (чтобы паника в хендлере не роняла процесс).
-	httpHandler := httpx.RequestID(httpx.Logging(log)(httpx.Recovery(log)(mux)))
+	// 4. Общая обвязка:
+	//    RequestID -> Logging -> Recovery,
+	//    затем IPRateLimit по IP до JWT и бизнес-хендлеров.
+	rateLimitedMux := middleware.IPRateLimit(redisClient, log, middleware.RateLimitConfig{
+		Limit:  rateLimitRPS,
+		Window: time.Second,
+		Prefix: "rl:ip",
+	})(mux)
+
+	httpHandler := httpx.RequestID(httpx.Logging(log)(httpx.Recovery(log)(rateLimitedMux)))
 	httpSrv := &http.Server{
 		Addr:              httpAddr,
 		Handler:           httpHandler,
@@ -109,8 +156,6 @@ func main() {
 	}
 
 	// 5. Запуск
-	ctx, stop := signal.NotifyContext(context.Background(), syscall.SIGINT, syscall.SIGTERM)
-	defer stop()
 	if err := server.RunHTTP(ctx, httpSrv, log, 5*time.Second); err != nil && !errors.Is(err, context.Canceled) {
 		log.Error("gateway stopped with error", "err", err)
 		os.Exit(1)

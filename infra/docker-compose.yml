@@ -1,5 +1,25 @@
 services:
   # ================ API Gateway ===========================
+  gateway-redis:
+    image: redis:7-alpine
+    container_name: lifebook-gateway-redis
+    environment:
+      GATEWAY_REDIS_PASSWORD: ${GATEWAY_REDIS_PASSWORD}
+    command:
+      - sh
+      - -c
+      - exec redis-server --appendonly no --requirepass "$$GATEWAY_REDIS_PASSWORD"
+    healthcheck:
+      test:
+        - CMD-SHELL
+        - REDISCLI_AUTH="$$GATEWAY_REDIS_PASSWORD" redis-cli ping
+      interval: 5s
+      timeout: 3s
+      retries: 5
+      start_period: 5s
+    networks:
+      - gateway-net
+
   gateway-app:
     build:
       context: ..
@@ -11,11 +31,17 @@ services:
       APP_ENV: ${APP_ENV}
       LOG_LEVEL: ${LOG_LEVEL}
       GATEWAY_HTTP_PORT: ${GATEWAY_HTTP_PORT}
+      GATEWAY_REDIS_DB: ${GATEWAY_REDIS_DB}
+      GATEWAY_REDIS_ADDR: gateway-redis:6379
+      RATE_LIMIT_RPS: ${RATE_LIMIT_RPS}
+      GATEWAY_REDIS_PASSWORD: ${GATEWAY_REDIS_PASSWORD}
       USER_SERVICE_GRPC_ADDR: user-service-app:${USER_SERVICE_GRPC_PORT}
     ports:
       - "${GATEWAY_HTTP_PORT}:${GATEWAY_HTTP_PORT}"
+    depends_on:
+      gateway-redis:
+        condition: service_healthy
     healthcheck:
-      # healthz --> readyz 
       test: ["CMD-SHELL", "wget -qO- http://localhost:${GATEWAY_HTTP_PORT}/healthz || exit 1"]
       interval: 5s
       timeout: 3s
@@ -23,6 +49,7 @@ services:
       start_period: 10s
     networks:
       - app-net
+      - gateway-net
 
   # ================ User Service ===========================
   user-service-postgres:
@@ -80,7 +107,7 @@ services:
       user-service-migrate:
         condition: service_completed_successfully
     healthcheck:
-      test: ["CMD-SHELL", "wget -qO- http://localhost:${USER_SERVICE_HTTP_PORT}/readyz  || exit 1"]
+      test: ["CMD-SHELL", "wget -qO- http://localhost:${USER_SERVICE_HTTP_PORT}/readyz || exit 1"]
       interval: 5s
       timeout: 3s
       retries: 5
@@ -89,14 +116,14 @@ services:
       - user-service-net
       - app-net
 
-
-
-
 volumes:
   user-service-pgdata:
 
 networks:
-  user-service-net:
-    driver: bridge
   app-net:
     driver: bridge
+  gateway-net:
+    driver: bridge
+  user-service-net:
+    driver: bridge
+
