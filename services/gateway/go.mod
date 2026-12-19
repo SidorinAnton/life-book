@@ -4,7 +4,7 @@ go 1.26.6
 
 require (
 	github.com/SidorinAnton/life-book/proto v0.0.0-20261215085148-594ec533051c
-	github.com/SidorinAnton/life-book/shared v0.0.0-20261215085148-594ec533051c
+	github.com/SidorinAnton/life-book/shared v0.0.0-20261219232947-be6da09d9387
 	github.com/golang-jwt/jwt/v5 v5.4.0
 	github.com/google/uuid v1.6.0
 	github.com/redis/go-redis/v9 v9.24.1
@@ -38,6 +38,7 @@ require (
 	github.com/klauspost/compress v1.21.0 // indirect
 	github.com/lufia/plan9stats v0.0.0-20261101121723-be84dd9509a0 // indirect
 	github.com/magiconair/properties v1.19.0 // indirect
+	github.com/mdelapenya/tlscert v0.2.0 // indirect
 	github.com/mfridman/interpolate v0.2.0 // indirect
 	github.com/moby/docker-image-spec v1.3.1 // indirect
 	github.com/moby/go-archive v0.3.3 // indirect
@@ -57,6 +58,7 @@ require (
 	github.com/stretchr/testify v1.12.1 // indirect
 	github.com/testcontainers/testcontainers-go v0.45.0 // indirect
 	github.com/testcontainers/testcontainers-go/modules/postgres v0.45.0 // indirect
+	github.com/testcontainers/testcontainers-go/modules/redis v0.45.0 // indirect
 	github.com/tklauser/go-sysconf v0.4.0 // indirect
 	github.com/tklauser/numcpus v0.12.0 // indirect
 	github.com/yusufpapurcu/wmi v1.2.4 // indirect
