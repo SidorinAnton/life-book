@@ -6,6 +6,7 @@ import (
 	"testing"
 
 	"github.com/SidorinAnton/life-book/services/user-service/internal/model"
+	"github.com/SidorinAnton/life-book/shared/db"
 	"github.com/google/uuid"
 )
 
@@ -56,12 +57,12 @@ func TestSettingsRepository_GetAndUpdateByUserID(t *testing.T) {
 	}
 
 	updated, err := repo.UpdateByUserID(ctx, userID, UpdateSettingsParams{
-		NotificationsEnabled: Optional[bool]{Set: true, Value: boolPtr(true)},
-		NotificationChannels: Optional[model.NotificationChannels]{Set: true, Value: &channels},
-		TelegramChatID:       Optional[string]{Set: true, Value: &chatID},
-		RitualMorningMinutes: Optional[int16]{Set: true, Value: &morning},
-		RitualWeeklyDay:      Optional[int16]{Set: true, Value: &weeklyDay},
-		Units:                Optional[model.SettingsUnits]{Set: true, Value: &units},
+		NotificationsEnabled: db.Optional[bool]{Set: true, Value: boolPtr(true)},
+		NotificationChannels: db.Optional[model.NotificationChannels]{Set: true, Value: &channels},
+		TelegramChatID:       db.Optional[string]{Set: true, Value: &chatID},
+		RitualMorningMinutes: db.Optional[int16]{Set: true, Value: &morning},
+		RitualWeeklyDay:      db.Optional[int16]{Set: true, Value: &weeklyDay},
+		Units:                db.Optional[model.SettingsUnits]{Set: true, Value: &units},
 	})
 	if err != nil {
 		t.Fatalf("UpdateByUserID failed: %v", err)
@@ -94,9 +95,9 @@ func TestSettingsRepository_GetAndUpdateByUserID(t *testing.T) {
 	// В реальности для интеграционных тестов репозитория удобно проверять и повторный SELECT из БД,
 	// чтобы убедиться, что состояние действительно закоммитилось и перечиталось.
 	cleared, err := repo.UpdateByUserID(ctx, userID, UpdateSettingsParams{
-		TelegramChatID:       Optional[string]{Set: true, Value: nil},
-		RitualMorningMinutes: Optional[int16]{Set: true, Value: nil},
-		RitualWeeklyDay:      Optional[int16]{Set: true, Value: nil},
+		TelegramChatID:       db.Optional[string]{Set: true, Value: nil},
+		RitualMorningMinutes: db.Optional[int16]{Set: true, Value: nil},
+		RitualWeeklyDay:      db.Optional[int16]{Set: true, Value: nil},
 	})
 	if err != nil {
 		t.Fatalf("UpdateByUserID clear fields failed: %v", err)

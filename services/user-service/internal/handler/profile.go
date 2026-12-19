@@ -1,4 +1,4 @@
-package grpchandler
+package handler
 
 import (
 	"context"
@@ -10,6 +10,7 @@ import (
 	pb "github.com/SidorinAnton/life-book/proto/user/v1"
 	"github.com/SidorinAnton/life-book/services/user-service/internal/model"
 	"github.com/SidorinAnton/life-book/services/user-service/internal/service"
+	"github.com/SidorinAnton/life-book/shared/db"
 	"github.com/SidorinAnton/life-book/shared/grpcx"
 	"github.com/SidorinAnton/life-book/shared/shaerrors"
 	"google.golang.org/grpc/codes"
@@ -41,7 +42,22 @@ func (s *ProfileServer) GetProfile(ctx context.Context, req *pb.GetProfileReques
 }
 
 func (s *ProfileServer) UpdateProfile(ctx context.Context, req *pb.UpdateProfileRequest) (*pb.ProfileResponse, error) {
-	var birthDate *time.Time
+	if req == nil {
+		return nil, status.Error(codes.InvalidArgument, "request is required")
+	}
+
+	params := service.UpdateProfileParams{
+		DisplayName:     db.OptFromPtr(req.DisplayName),
+		AvatarURL:       db.OptFromPtr(req.AvatarUrl),
+		Sex:             db.OptFromPtrCast[model.ProfileSex](req.Sex),
+		HeightCM:        db.OptFromPtr(req.HeightCm),
+		Timezone:        db.OptFromPtr(req.Timezone),
+		Locale:          db.OptFromPtr(req.Locale),
+		DailyKcalTarget: db.OptFromPtr(req.DailyKcalTarget),
+		IdealWeightKG:   db.OptFromPtr(req.IdealWeightKg),
+		ActivityLevel:   db.OptFromPtrCast[model.ProfileActivityLevel](req.ActivityLevel),
+	}
+
 	if req.BirthDate != nil {
 		parsed, err := time.Parse(time.DateOnly, *req.BirthDate)
 		if err != nil {
@@ -51,22 +67,10 @@ func (s *ProfileServer) UpdateProfile(ctx context.Context, req *pb.UpdateProfile
 				"update profile",
 			)
 		}
-		utc := parsed.UTC()
-		birthDate = &utc
+		params.BirthDate = db.Some(parsed.UTC())
 	}
 
-	profile, err := s.profile.UpdateProfile(ctx, service.UpdateProfileParams{
-		DisplayName:     req.DisplayName,
-		AvatarURL:       req.AvatarUrl,
-		BirthDate:       birthDate,
-		Sex:             (*model.ProfileSex)(req.Sex),
-		HeightCM:        req.HeightCm,
-		Timezone:        req.Timezone,
-		Locale:          req.Locale,
-		DailyKcalTarget: req.DailyKcalTarget,
-		IdealWeightKG:   req.IdealWeightKg,
-		ActivityLevel:   (*model.ProfileActivityLevel)(req.ActivityLevel),
-	})
+	profile, err := s.profile.UpdateProfile(ctx, params)
 	if err != nil {
 		return nil, s.mapError(ctx, err, "update profile")
 	}
@@ -77,6 +81,8 @@ func (s *ProfileServer) mapError(ctx context.Context, err error, op string) erro
 	switch {
 	case errors.Is(err, service.ErrProfileNotFound):
 		return status.Error(codes.NotFound, err.Error())
+	case errors.Is(err, service.ErrEmptyProfileUpdate):
+		return status.Error(codes.InvalidArgument, err.Error())
 	default:
 		return grpcx.MapError(err)
 	}

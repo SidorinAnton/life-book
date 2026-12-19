@@ -6,6 +6,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/SidorinAnton/life-book/shared/db"
 	"github.com/google/uuid"
 )
 
@@ -43,10 +44,10 @@ func TestProfileRepository_GetAndUpdateByUserID(t *testing.T) {
 	bd := time.Date(1995, 4, 12, 0, 0, 0, 0, time.UTC)
 
 	updated, err := repo.UpdateByUserID(ctx, userID, UpdateProfileParams{
-		DisplayName:     &displayName,
-		Timezone:        &tz,
-		DailyKcalTarget: &kcal,
-		BirthDate:       &bd,
+		DisplayName:     db.Optional[string]{Set: true, Value: &displayName},
+		Timezone:        db.Optional[string]{Set: true, Value: &tz},
+		DailyKcalTarget: db.Optional[int32]{Set: true, Value: &kcal},
+		BirthDate:       db.Optional[time.Time]{Set: true, Value: &bd},
 	})
 	if err != nil {
 		t.Fatalf("UpdateByUserID failed: %v", err)

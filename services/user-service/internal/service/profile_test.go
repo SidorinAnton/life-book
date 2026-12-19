@@ -8,6 +8,7 @@ import (
 
 	"github.com/SidorinAnton/life-book/services/user-service/internal/model"
 	"github.com/SidorinAnton/life-book/services/user-service/internal/repository"
+	"github.com/SidorinAnton/life-book/shared/db"
 	"github.com/SidorinAnton/life-book/shared/meta"
 	"github.com/SidorinAnton/life-book/shared/shaerrors"
 	"github.com/google/uuid"
@@ -139,24 +140,24 @@ func TestProfileService_UpdateProfile_NormalizesAndValidates(t *testing.T) {
 			if uid != userID {
 				t.Fatalf("userID: got %v, want %v", uid, userID)
 			}
-			if params.DisplayName == nil || *params.DisplayName != "Alice" {
+			if params.DisplayName.Value == nil || *params.DisplayName.Value != "Alice" {
 				t.Fatalf("DisplayName: got %+v, want Alice", params.DisplayName)
 			}
-			if params.Timezone == nil || *params.Timezone != "Europe/Berlin" {
+			if params.Timezone.Value == nil || *params.Timezone.Value != "Europe/Berlin" {
 				t.Fatalf("Timezone: got %+v, want Europe/Berlin", params.Timezone)
 			}
-			if params.Locale == nil || *params.Locale != "en" {
+			if params.Locale.Value == nil || *params.Locale.Value != "en" {
 				t.Fatalf("Locale: got %+v, want en", params.Locale)
 			}
-			if params.BirthDate == nil || params.BirthDate.Location() != time.UTC {
+			if params.BirthDate.Value == nil || params.BirthDate.Value.Location() != time.UTC {
 				t.Fatalf("expected BirthDate in UTC, got %+v", params.BirthDate)
 			}
 			return &model.Profile{
 				ID:          uuid.New(),
 				UserID:      uid,
-				DisplayName: *params.DisplayName,
-				Timezone:    *params.Timezone,
-				Locale:      *params.Locale,
+				DisplayName: *params.DisplayName.Value,
+				Timezone:    *params.Timezone.Value,
+				Locale:      *params.Locale.Value,
 				HeightCM:    &height,
 			}, nil
 		},
@@ -164,11 +165,11 @@ func TestProfileService_UpdateProfile_NormalizesAndValidates(t *testing.T) {
 
 	svc := NewProfileService(store, users)
 	updated, err := svc.UpdateProfile(ctx, UpdateProfileParams{
-		DisplayName: &rawName,
-		Timezone:    &rawTZ,
-		Locale:      &rawLocale,
-		BirthDate:   &bd,
-		HeightCM:    &height,
+		DisplayName: db.Optional[string]{Set: true, Value: &rawName},
+		Timezone:    db.Optional[string]{Set: true, Value: &rawTZ},
+		Locale:      db.Optional[string]{Set: true, Value: &rawLocale},
+		BirthDate:   db.Optional[time.Time]{Set: true, Value: &bd},
+		HeightCM:    db.Optional[float64]{Set: true, Value: &height},
 	})
 	if err != nil {
 		t.Fatalf("unexpected err: %v", err)
@@ -189,7 +190,7 @@ func TestProfileService_UpdateProfile_InvalidInput(t *testing.T) {
 		},
 	})
 
-	_, err := svc.UpdateProfile(ctx, UpdateProfileParams{Timezone: &badTZ})
+	_, err := svc.UpdateProfile(ctx, UpdateProfileParams{Timezone: db.Optional[string]{Set: true, Value: &badTZ}})
 	if !errors.Is(err, shaerrors.ErrInvalidInput) {
 		t.Fatalf("got err %v, want %v", err, shaerrors.ErrInvalidInput)
 	}

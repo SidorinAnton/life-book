@@ -9,7 +9,7 @@ import (
 	"time"
 
 	pb "github.com/SidorinAnton/life-book/proto/user/v1"
-	"github.com/SidorinAnton/life-book/services/user-service/internal/handler/grpchandler"
+	"github.com/SidorinAnton/life-book/services/user-service/internal/handler"
 	"github.com/SidorinAnton/life-book/services/user-service/internal/repository"
 	"github.com/SidorinAnton/life-book/services/user-service/internal/service"
 	"github.com/SidorinAnton/life-book/shared/config"
@@ -80,9 +80,9 @@ func main() {
 		),
 	)
 
-	pb.RegisterAuthServiceServer(grpcSrv, grpchandler.NewAuthServer(authSvc, log))
-	pb.RegisterProfileServiceServer(grpcSrv, grpchandler.NewProfileServer(profileSvc, log))
-	pb.RegisterSettingsServiceServer(grpcSrv, grpchandler.NewSettingsServer(settingsSvc, log))
+	pb.RegisterAuthServiceServer(grpcSrv, handler.NewAuthServer(authSvc, log))
+	pb.RegisterProfileServiceServer(grpcSrv, handler.NewProfileServer(profileSvc, log))
+	pb.RegisterSettingsServiceServer(grpcSrv, handler.NewSettingsServer(settingsSvc, log))
 
 	// 5. HTTP-сервер для healthz, readyz, metrics
 	mux := http.NewServeMux()

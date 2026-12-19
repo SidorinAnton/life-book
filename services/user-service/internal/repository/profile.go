@@ -7,6 +7,7 @@ import (
 	"time"
 
 	"github.com/SidorinAnton/life-book/services/user-service/internal/model"
+	"github.com/SidorinAnton/life-book/shared/db"
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgconn"
@@ -15,6 +16,7 @@ import (
 
 var (
 	ErrProfileNotFound = errors.New("profile not found")
+	ErrNoProfileFields = errors.New("no profile fields to update")
 )
 
 const profileColumns = `
@@ -59,16 +61,16 @@ func scanProfile(row pgx.Row) (*model.Profile, error) {
 }
 
 type UpdateProfileParams struct {
-	DisplayName     *string
-	AvatarURL       *string
-	BirthDate       *time.Time
-	Sex             *model.ProfileSex
-	HeightCM        *float64
-	Timezone        *string
-	Locale          *string
-	DailyKcalTarget *int32
-	IdealWeightKG   *float64
-	ActivityLevel   *model.ProfileActivityLevel
+	DisplayName     db.Optional[string]
+	AvatarURL       db.Optional[string]
+	BirthDate       db.Optional[time.Time]
+	Sex             db.Optional[model.ProfileSex]
+	HeightCM        db.Optional[float64]
+	Timezone        db.Optional[string]
+	Locale          db.Optional[string]
+	DailyKcalTarget db.Optional[int32]
+	IdealWeightKG   db.Optional[float64]
+	ActivityLevel   db.Optional[model.ProfileActivityLevel]
 }
 
 type ProfileRepository struct {
@@ -95,53 +97,43 @@ func (r *ProfileRepository) GetByUserID(ctx context.Context, userID uuid.UUID) (
 	return profile, nil
 }
 
-// В реальности при частых обновлениях и сложных PATCH-запросах (где нужно отличать
-// "не передали поле" от "явно сбросили в NULL") используют динамическую сборку
-// SET-выражений или явные patch-структуры / FieldMask
 func (r *ProfileRepository) UpdateByUserID(ctx context.Context, userID uuid.UUID, params UpdateProfileParams) (*model.Profile, error) {
-	const query = `
-		UPDATE profiles
-		SET
-			display_name = COALESCE($2, display_name),
-			avatar_url = COALESCE($3, avatar_url),
-			birth_date = COALESCE($4, birth_date),
-			sex = COALESCE($5, sex),
-			height_cm = COALESCE($6, height_cm),
-			timezone = COALESCE($7, timezone),
-			locale = COALESCE($8, locale),
-			daily_kcal_target = COALESCE($9, daily_kcal_target),
-			ideal_weight_kg = COALESCE($10, ideal_weight_kg),
-			activity_level = COALESCE($11, activity_level),
-			updated_at = NOW()
-		WHERE user_id = $1
-		RETURNING ` + profileColumns
+	b := db.NewUpdateBuilder()
 
-	profile, err := scanProfile(r.pool.QueryRow(
-		ctx,
-		query,
-		userID,                 // $1
-		params.DisplayName,     // $2
-		params.AvatarURL,       // $3
-		params.BirthDate,       // $4
-		params.Sex,             // $5
-		params.HeightCM,        // $6
-		params.Timezone,        // $7
-		params.Locale,          // $8
-		params.DailyKcalTarget, // $9
-		params.IdealWeightKG,   // $10
-		params.ActivityLevel,   // $11
-	))
+	b.AddPtr("display_name", params.DisplayName.Set, params.DisplayName.Value)
+	b.AddPtr("avatar_url", params.AvatarURL.Set, params.AvatarURL.Value)
+	b.AddPtr("birth_date", params.BirthDate.Set, params.BirthDate.Value)
+	b.AddPtr("sex", params.Sex.Set, params.Sex.Value)
+	b.AddPtr("height_cm", params.HeightCM.Set, params.HeightCM.Value)
+	b.AddPtr("timezone", params.Timezone.Set, params.Timezone.Value)
+	b.AddPtr("locale", params.Locale.Set, params.Locale.Value)
+	b.AddPtr("daily_kcal_target", params.DailyKcalTarget.Set, params.DailyKcalTarget.Value)
+	b.AddPtr("ideal_weight_kg", params.IdealWeightKG.Set, params.IdealWeightKG.Value)
+	b.AddPtr("activity_level", params.ActivityLevel.Set, params.ActivityLevel.Value)
+
+	setClause, args := b.Build()
+	if setClause == "" {
+		return nil, ErrNoProfileFields
+	}
+
+	// updated_at без аргумента, WHERE user_id = $N -- следующим плейсхолдером.
+	setClause += ", updated_at = NOW()"
+	args = append(args, userID)
+	whereIdx := b.NextArgIndex()
+
+	query := fmt.Sprintf(
+		"UPDATE profiles SET %s WHERE user_id = $%d RETURNING %s",
+		setClause, whereIdx, profileColumns,
+	)
+
+	profile, err := scanProfile(r.pool.QueryRow(ctx, query, args...))
 	if err != nil {
 		if errors.Is(err, pgx.ErrNoRows) {
 			return nil, ErrProfileNotFound
 		}
 		var pgErr *pgconn.PgError
-		if errors.As(err, &pgErr) {
-			// 22000 / 23514 / 22007 и т.п. — ошибки валидации/формата на стороне Postgres
-			// (например, нарушение CHECK-ограничений или невалидная дата/число).
-			if pgErr.Code == "23514" {
-				return nil, fmt.Errorf("profile constraint violation: %w", err)
-			}
+		if errors.As(err, &pgErr) && pgErr.Code == "23514" {
+			return nil, fmt.Errorf("profile constraint violation: %w", err)
 		}
 		return nil, fmt.Errorf("update profile by user id: %w", err)
 	}

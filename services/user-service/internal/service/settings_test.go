@@ -7,6 +7,7 @@ import (
 
 	"github.com/SidorinAnton/life-book/services/user-service/internal/model"
 	"github.com/SidorinAnton/life-book/services/user-service/internal/repository"
+	"github.com/SidorinAnton/life-book/shared/db"
 	"github.com/SidorinAnton/life-book/shared/shaerrors"
 	"github.com/google/uuid"
 )
@@ -164,11 +165,11 @@ func TestSettingsService_UpdateSettings_NormalizesAndClearsFields(t *testing.T) 
 
 	svc := NewSettingsService(store, users)
 	updated, err := svc.UpdateSettings(ctx, UpdateSettingsParams{
-		TelegramChatID:       repository.Optional[string]{Set: true, Value: &rawChatID},
-		RitualMorningMinutes: repository.Optional[int16]{Set: true, Value: &morning},
-		RitualEveningMinutes: repository.Optional[int16]{Set: true, Value: nil}, // явный сброс в NULL
-		RitualWeeklyDay:      repository.Optional[int16]{Set: true, Value: &weeklyDay},
-		Units:                repository.Optional[model.SettingsUnits]{Set: true, Value: &units},
+		TelegramChatID:       db.Optional[string]{Set: true, Value: &rawChatID},
+		RitualMorningMinutes: db.Optional[int16]{Set: true, Value: &morning},
+		RitualEveningMinutes: db.Optional[int16]{Set: true, Value: nil}, // явный сброс в NULL
+		RitualWeeklyDay:      db.Optional[int16]{Set: true, Value: &weeklyDay},
+		Units:                db.Optional[model.SettingsUnits]{Set: true, Value: &units},
 	})
 	if err != nil {
 		t.Fatalf("unexpected err: %v", err)
@@ -197,19 +198,19 @@ func TestSettingsService_UpdateSettings_ValidationErrors(t *testing.T) {
 		{
 			name: "invalid time of day",
 			params: UpdateSettingsParams{
-				RitualMorningMinutes: repository.Optional[int16]{Set: true, Value: &badTime},
+				RitualMorningMinutes: db.Optional[int16]{Set: true, Value: &badTime},
 			},
 		},
 		{
 			name: "invalid weekly day",
 			params: UpdateSettingsParams{
-				RitualWeeklyDay: repository.Optional[int16]{Set: true, Value: &badDay},
+				RitualWeeklyDay: db.Optional[int16]{Set: true, Value: &badDay},
 			},
 		},
 		{
 			name: "blank telegram chat id",
 			params: UpdateSettingsParams{
-				TelegramChatID: repository.Optional[string]{Set: true, Value: &blankChatID},
+				TelegramChatID: db.Optional[string]{Set: true, Value: &blankChatID},
 			},
 		},
 	}

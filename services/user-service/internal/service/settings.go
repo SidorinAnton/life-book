@@ -8,6 +8,7 @@ import (
 
 	"github.com/SidorinAnton/life-book/services/user-service/internal/model"
 	"github.com/SidorinAnton/life-book/services/user-service/internal/repository"
+	"github.com/SidorinAnton/life-book/shared/db"
 	"github.com/SidorinAnton/life-book/shared/meta"
 	"github.com/SidorinAnton/life-book/shared/shaerrors"
 	"github.com/google/uuid"
@@ -29,17 +30,17 @@ type SettingsUserReader interface {
 }
 
 type UpdateSettingsParams struct {
-	NotificationsEnabled repository.Optional[bool]
-	NotificationChannels repository.Optional[model.NotificationChannels]
-	TelegramChatID       repository.Optional[string]
-	DNDEnabled           repository.Optional[bool]
-	DNDStartMinutes      repository.Optional[int16]
-	DNDEndMinutes        repository.Optional[int16]
-	RitualMorningMinutes repository.Optional[int16]
-	RitualEveningMinutes repository.Optional[int16]
-	RitualWeeklyDay      repository.Optional[int16]
-	Units                repository.Optional[model.SettingsUnits]
-	Privacy              repository.Optional[model.SettingsPrivacy]
+	NotificationsEnabled db.Optional[bool]
+	NotificationChannels db.Optional[model.NotificationChannels]
+	TelegramChatID       db.Optional[string]
+	DNDEnabled           db.Optional[bool]
+	DNDStartMinutes      db.Optional[int16]
+	DNDEndMinutes        db.Optional[int16]
+	RitualMorningMinutes db.Optional[int16]
+	RitualEveningMinutes db.Optional[int16]
+	RitualWeeklyDay      db.Optional[int16]
+	Units                db.Optional[model.SettingsUnits]
+	Privacy              db.Optional[model.SettingsPrivacy]
 }
 
 type SettingsService struct {
@@ -57,14 +58,8 @@ func (s *SettingsService) GetSettings(ctx context.Context) (*model.Settings, err
 		return nil, err
 	}
 
-	if s.users != nil {
-		user, err := s.users.GetByID(ctx, userID)
-		if err != nil {
-			return nil, fmt.Errorf("get user for settings: %w", err)
-		}
-		if !isUserAllowed(user) {
-			return nil, shaerrors.ErrUserBlocked
-		}
+	if err := s.checkUserAllowed(ctx, userID); err != nil {
+		return nil, err
 	}
 
 	settings, err := s.settings.GetByUserID(ctx, userID)
@@ -84,14 +79,8 @@ func (s *SettingsService) UpdateSettings(ctx context.Context, params UpdateSetti
 		return nil, err
 	}
 
-	if s.users != nil {
-		user, err := s.users.GetByID(ctx, userID)
-		if err != nil {
-			return nil, fmt.Errorf("get user for settings update: %w", err)
-		}
-		if !isUserAllowed(user) {
-			return nil, shaerrors.ErrUserBlocked
-		}
+	if err := s.checkUserAllowed(ctx, userID); err != nil {
+		return nil, err
 	}
 
 	repoParams, err := normalizeAndValidateUpdateSettings(params)
@@ -114,43 +103,55 @@ func (s *SettingsService) UpdateSettings(ctx context.Context, params UpdateSetti
 	return updated, nil
 }
 
+func (s *SettingsService) checkUserAllowed(ctx context.Context, userID uuid.UUID) error {
+	if s.users == nil {
+		return nil
+	}
+	user, err := s.users.GetByID(ctx, userID)
+	if err != nil {
+		return fmt.Errorf("get user for settings: %w", err)
+	}
+	if !isUserAllowed(user) {
+		return shaerrors.ErrUserBlocked
+	}
+	return nil
+}
+
 func normalizeAndValidateUpdateSettings(params UpdateSettingsParams) (repository.UpdateSettingsParams, error) {
 	var out repository.UpdateSettingsParams
 	hasAny := false
 
-	out.NotificationsEnabled = params.NotificationsEnabled
 	if params.NotificationsEnabled.Set {
 		hasAny = true
-		if params.NotificationsEnabled.Value == nil {
-			return out, fmt.Errorf("%w: notifications_enabled cannot be null", ErrInvalidSettingsInput)
-		}
+		out.NotificationsEnabled = params.NotificationsEnabled
 	}
-	out.NotificationChannels = params.NotificationChannels
+
 	if params.NotificationChannels.Set {
 		hasAny = true
-		if params.NotificationChannels.Value == nil {
-			return out, fmt.Errorf("%w: notification_channels cannot be null", ErrInvalidSettingsInput)
-		}
+		out.NotificationChannels = params.NotificationChannels
 	}
+
 	if params.TelegramChatID.Set {
 		hasAny = true
 		if params.TelegramChatID.Value == nil {
-			out.TelegramChatID = repository.Optional[string]{Set: true, Value: nil}
+			out.TelegramChatID = db.Null[string]()
 		} else {
 			trimmed := strings.TrimSpace(*params.TelegramChatID.Value)
 			if trimmed == "" {
 				return out, fmt.Errorf("%w: telegram_chat_id cannot be empty", ErrInvalidSettingsInput)
 			}
-			out.TelegramChatID = repository.Optional[string]{Set: true, Value: &trimmed}
+			out.TelegramChatID = db.Some(trimmed)
 		}
 	}
-	out.DNDEnabled = params.DNDEnabled
+
 	if params.DNDEnabled.Set {
 		hasAny = true
 		if params.DNDEnabled.Value == nil {
 			return out, fmt.Errorf("%w: dnd_enabled cannot be null", ErrInvalidSettingsInput)
 		}
+		out.DNDEnabled = params.DNDEnabled
 	}
+
 	var err error
 	if out.DNDStartMinutes, err = normalizeMinutesOpt(params.DNDStartMinutes, "dnd_start_minutes", &hasAny); err != nil {
 		return out, err
@@ -164,18 +165,20 @@ func normalizeAndValidateUpdateSettings(params UpdateSettingsParams) (repository
 	if out.RitualEveningMinutes, err = normalizeMinutesOpt(params.RitualEveningMinutes, "ritual_evening_minutes", &hasAny); err != nil {
 		return out, err
 	}
+
 	if params.RitualWeeklyDay.Set {
 		hasAny = true
 		if params.RitualWeeklyDay.Value == nil {
-			out.RitualWeeklyDay = repository.Optional[int16]{Set: true, Value: nil}
+			out.RitualWeeklyDay = db.Null[int16]()
 		} else {
 			day := *params.RitualWeeklyDay.Value
 			if day < 1 || day > 7 {
 				return out, fmt.Errorf("%w: ritual_weekly_day must be between 1 and 7", ErrInvalidSettingsInput)
 			}
-			out.RitualWeeklyDay = repository.Optional[int16]{Set: true, Value: &day}
+			out.RitualWeeklyDay = db.Some(day)
 		}
 	}
+
 	if params.Units.Set {
 		hasAny = true
 		if params.Units.Value == nil {
@@ -183,12 +186,12 @@ func normalizeAndValidateUpdateSettings(params UpdateSettingsParams) (repository
 		}
 		switch *params.Units.Value {
 		case model.SettingsUnitsMetric, model.SettingsUnitsImperial:
-			v := *params.Units.Value
-			out.Units = repository.Optional[model.SettingsUnits]{Set: true, Value: &v}
+			out.Units = params.Units
 		default:
 			return out, fmt.Errorf("%w: invalid units value", ErrInvalidSettingsInput)
 		}
 	}
+
 	if params.Privacy.Set {
 		hasAny = true
 		if params.Privacy.Value == nil {
@@ -196,36 +199,32 @@ func normalizeAndValidateUpdateSettings(params UpdateSettingsParams) (repository
 		}
 		switch *params.Privacy.Value {
 		case model.SettingsPrivacyPrivate, model.SettingsPrivacyPublic, model.SettingsPrivacyShared:
-			v := *params.Privacy.Value
-			out.Privacy = repository.Optional[model.SettingsPrivacy]{Set: true, Value: &v}
+			out.Privacy = params.Privacy
 		default:
 			return out, fmt.Errorf("%w: invalid privacy value", ErrInvalidSettingsInput)
 		}
 	}
+
 	if !hasAny {
 		return out, ErrEmptySettingsUpdate
 	}
 	return out, nil
 }
 
-func normalizeMinutesOpt(
-	opt repository.Optional[int16],
-	fieldName string,
-	hasAny *bool,
-) (repository.Optional[int16], error) {
+func normalizeMinutesOpt(opt db.Optional[int16], fieldName string, hasAny *bool) (db.Optional[int16], error) {
 	if !opt.Set {
-		return repository.Optional[int16]{}, nil
+		return db.None[int16](), nil
 	}
 	*hasAny = true
 
 	if opt.Value == nil {
-		return repository.Optional[int16]{Set: true, Value: nil}, nil
+		return db.Null[int16](), nil
 	}
 
 	val := *opt.Value
 	if val < 0 || val > 1439 {
-		return repository.Optional[int16]{}, fmt.Errorf("%w: %s must be between 0 and 1439", ErrInvalidSettingsInput, fieldName)
+		return db.None[int16](), fmt.Errorf("%w: %s must be between 0 and 1439", ErrInvalidSettingsInput, fieldName)
 	}
 
-	return repository.Optional[int16]{Set: true, Value: &val}, nil
+	return db.Some(val), nil
 }

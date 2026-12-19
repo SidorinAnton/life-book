@@ -2,12 +2,11 @@ package repository
 
 import (
 	"context"
-	"encoding/json"
 	"errors"
 	"fmt"
-	"strings"
 
 	"github.com/SidorinAnton/life-book/services/user-service/internal/model"
+	"github.com/SidorinAnton/life-book/shared/db"
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgconn"
@@ -37,26 +36,18 @@ const settingsColumns = `
 	updated_at
 `
 
-// Set=false (поле не передано),
-// Set=true & Value=nil (явный null -> сброс в NULL),
-// Set=true & Value!=nil (явное значение -> запись нового значения)
-type Optional[T any] struct {
-	Set   bool
-	Value *T
-}
-
 type UpdateSettingsParams struct {
-	NotificationsEnabled Optional[bool]
-	NotificationChannels Optional[model.NotificationChannels]
-	TelegramChatID       Optional[string]
-	DNDEnabled           Optional[bool]
-	DNDStartMinutes      Optional[int16]
-	DNDEndMinutes        Optional[int16]
-	RitualMorningMinutes Optional[int16]
-	RitualEveningMinutes Optional[int16]
-	RitualWeeklyDay      Optional[int16]
-	Units                Optional[model.SettingsUnits]
-	Privacy              Optional[model.SettingsPrivacy]
+	NotificationsEnabled db.Optional[bool]
+	NotificationChannels db.Optional[model.NotificationChannels]
+	TelegramChatID       db.Optional[string]
+	DNDEnabled           db.Optional[bool]
+	DNDStartMinutes      db.Optional[int16]
+	DNDEndMinutes        db.Optional[int16]
+	RitualMorningMinutes db.Optional[int16]
+	RitualEveningMinutes db.Optional[int16]
+	RitualWeeklyDay      db.Optional[int16]
+	Units                db.Optional[model.SettingsUnits]
+	Privacy              db.Optional[model.SettingsPrivacy]
 }
 
 func scanSettings(row pgx.Row) (*model.Settings, error) {
@@ -109,112 +100,34 @@ func (r *SettingsRepository) GetByUserID(ctx context.Context, userID uuid.UUID) 
 }
 
 func (r *SettingsRepository) UpdateByUserID(ctx context.Context, userID uuid.UUID, params UpdateSettingsParams) (*model.Settings, error) {
-	setClauses := make([]string, 0, 12)
-	args := make([]any, 0, 12)
-	args = append(args, userID) // $1 всегда user_id в WHERE
+	b := db.NewUpdateBuilder()
 
-	addVal := func(col string, val any) {
-		args = append(args, val)
-		setClauses = append(setClauses, fmt.Sprintf("%s = $%d", col, len(args)))
+	b.AddPtr("notifications_enabled", params.NotificationsEnabled.Set, params.NotificationsEnabled.Value)
+	if err := b.AddJSON("notification_channels", params.NotificationChannels.Set, params.NotificationChannels.Value); err != nil {
+		return nil, err
 	}
+	b.AddPtr("telegram_chat_id", params.TelegramChatID.Set, params.TelegramChatID.Value)
+	b.AddPtr("dnd_enabled", params.DNDEnabled.Set, params.DNDEnabled.Value)
+	b.AddPtr("dnd_start_minutes", params.DNDStartMinutes.Set, params.DNDStartMinutes.Value)
+	b.AddPtr("dnd_end_minutes", params.DNDEndMinutes.Set, params.DNDEndMinutes.Value)
+	b.AddPtr("ritual_morning_minutes", params.RitualMorningMinutes.Set, params.RitualMorningMinutes.Value)
+	b.AddPtr("ritual_evening_minutes", params.RitualEveningMinutes.Set, params.RitualEveningMinutes.Value)
+	b.AddPtr("ritual_weekly_day", params.RitualWeeklyDay.Set, params.RitualWeeklyDay.Value)
+	b.AddPtr("units", params.Units.Set, params.Units.Value)
+	b.AddPtr("privacy", params.Privacy.Set, params.Privacy.Value)
 
-	applyOpt := func(col string, opt any) error {
-		switch v := opt.(type) {
-		case Optional[bool]:
-			if !v.Set {
-				return nil
-			}
-			if v.Value == nil {
-				setClauses = append(setClauses, fmt.Sprintf("%s = NULL", col))
-				return nil
-			}
-			addVal(col, *v.Value)
-		case Optional[string]:
-			if !v.Set {
-				return nil
-			}
-			if v.Value == nil {
-				setClauses = append(setClauses, fmt.Sprintf("%s = NULL", col))
-				return nil
-			}
-			addVal(col, *v.Value)
-		case Optional[int16]:
-			if !v.Set {
-				return nil
-			}
-			if v.Value == nil {
-				setClauses = append(setClauses, fmt.Sprintf("%s = NULL", col))
-				return nil
-			}
-			addVal(col, *v.Value)
-		case Optional[model.SettingsUnits]:
-			if !v.Set {
-				return nil
-			}
-			if v.Value == nil {
-				setClauses = append(setClauses, fmt.Sprintf("%s = NULL", col))
-				return nil
-			}
-			addVal(col, *v.Value)
-		case Optional[model.SettingsPrivacy]:
-			if !v.Set {
-				return nil
-			}
-			if v.Value == nil {
-				setClauses = append(setClauses, fmt.Sprintf("%s = NULL", col))
-				return nil
-			}
-			addVal(col, *v.Value)
-		case Optional[model.NotificationChannels]:
-			if !v.Set {
-				return nil
-			}
-			if v.Value == nil {
-				setClauses = append(setClauses, fmt.Sprintf("%s = NULL", col))
-				return nil
-			}
-			raw, err := json.Marshal(*v.Value)
-			if err != nil {
-				return fmt.Errorf("marshal %s: %w", col, err)
-			}
-			addVal(col, raw)
-		}
-		return nil
-	}
-
-	steps := []struct {
-		col string
-		opt any
-	}{
-		{"notifications_enabled", params.NotificationsEnabled},
-		{"notification_channels", params.NotificationChannels},
-		{"telegram_chat_id", params.TelegramChatID},
-		{"dnd_enabled", params.DNDEnabled},
-		{"dnd_start_minutes", params.DNDStartMinutes},
-		{"dnd_end_minutes", params.DNDEndMinutes},
-		{"ritual_morning_minutes", params.RitualMorningMinutes},
-		{"ritual_evening_minutes", params.RitualEveningMinutes},
-		{"ritual_weekly_day", params.RitualWeeklyDay},
-		{"units", params.Units},
-		{"privacy", params.Privacy},
-	}
-
-	for _, s := range steps {
-		if err := applyOpt(s.col, s.opt); err != nil {
-			return nil, err
-		}
-	}
-
-	if len(setClauses) == 0 {
+	setClause, args := b.Build()
+	if setClause == "" {
 		return nil, ErrNoSettingsFields
 	}
 
-	setClauses = append(setClauses, "updated_at = NOW()")
+	setClause += ", updated_at = NOW()"
+	args = append(args, userID)
+	whereIdx := b.NextArgIndex()
 
 	query := fmt.Sprintf(
-		"UPDATE settings SET %s WHERE user_id = $1 RETURNING %s",
-		strings.Join(setClauses, ", "),
-		settingsColumns,
+		"UPDATE settings SET %s WHERE user_id = $%d RETURNING %s",
+		setClause, whereIdx, settingsColumns,
 	)
 
 	settings, err := scanSettings(r.pool.QueryRow(ctx, query, args...))

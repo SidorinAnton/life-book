@@ -1,4 +1,4 @@
-package grpchandler
+package handler
 
 import (
 	"context"
@@ -75,10 +75,10 @@ func TestProfileServer_UpdateProfile_Success(t *testing.T) {
 
 	srv := newTestProfileServer(&mockProfileService{
 		updateProfileFn: func(ctx context.Context, params service.UpdateProfileParams) (*model.Profile, error) {
-			if params.DisplayName == nil || *params.DisplayName != newName {
+			if !params.DisplayName.Set || *params.DisplayName.Value != newName {
 				t.Errorf("DisplayName: got %+v, want %q", params.DisplayName, newName)
 			}
-			if params.DailyKcalTarget == nil || *params.DailyKcalTarget != 2200 {
+			if !params.DailyKcalTarget.Set || *params.DailyKcalTarget.Value != 2200 {
 				t.Errorf("DailyKcalTarget: got %+v, want 2200", params.DailyKcalTarget)
 			}
 			return &model.Profile{
@@ -87,7 +87,7 @@ func TestProfileServer_UpdateProfile_Success(t *testing.T) {
 				DisplayName:     newName,
 				Timezone:        newTZ,
 				Locale:          "ru",
-				DailyKcalTarget: params.DailyKcalTarget,
+				DailyKcalTarget: &kcal,
 			}, nil
 		},
 	})
