@@ -13,10 +13,10 @@ import (
 	"github.com/SidorinAnton/life-book/services/user-service/internal/repository"
 	"github.com/SidorinAnton/life-book/services/user-service/internal/service"
 	"github.com/SidorinAnton/life-book/shared/config"
+	"github.com/SidorinAnton/life-book/shared/db"
 	"github.com/SidorinAnton/life-book/shared/grpcx"
 	"github.com/SidorinAnton/life-book/shared/httpx"
 	"github.com/SidorinAnton/life-book/shared/logger"
-	"github.com/SidorinAnton/life-book/shared/postgres"
 	"github.com/SidorinAnton/life-book/shared/server"
 	"golang.org/x/sync/errgroup"
 	"google.golang.org/grpc"
@@ -39,7 +39,7 @@ func main() {
 	// 1. Пул Postgres
 	dsn := config.PostgresDSN("USER_SERVICE")
 	initCtx, initCancel := context.WithTimeout(context.Background(), 30*time.Second)
-	pool, err := postgres.NewPool(initCtx, dsn)
+	pool, err := db.NewPool(initCtx, dsn)
 	initCancel()
 	if err != nil {
 		log.Error("failed to connect to postgres", "err", err)

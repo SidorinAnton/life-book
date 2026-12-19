@@ -5,7 +5,7 @@ import (
 	"fmt"
 	"time"
 
-	"github.com/SidorinAnton/life-book/shared/postgres"
+	"github.com/SidorinAnton/life-book/shared/db"
 	"github.com/jackc/pgx/v5/pgxpool"
 	"github.com/testcontainers/testcontainers-go"
 	tcpostgres "github.com/testcontainers/testcontainers-go/modules/postgres"
@@ -65,14 +65,14 @@ func StartPostgres(ctx context.Context, migrationsDir string) (*PostgresInstance
 		return nil, fmt.Errorf("get postgres connection string: %w", err)
 	}
 
-	pool, err := postgres.NewPool(ctx, dsn)
+	pool, err := db.NewPool(ctx, dsn)
 	if err != nil {
 		_ = ctr.Terminate(ctx)
 		return nil, fmt.Errorf("create pgx pool for test postgres: %w", err)
 	}
 
 	if migrationsDir != "" {
-		if err := postgres.RunMigrationCommand(ctx, pool, migrationsDir, "up"); err != nil {
+		if err := db.RunMigrationCommand(ctx, pool, migrationsDir, "up"); err != nil {
 			pool.Close()
 			_ = ctr.Terminate(ctx)
 			return nil, fmt.Errorf("apply migrations: %w", err)

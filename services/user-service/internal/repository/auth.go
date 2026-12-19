@@ -140,7 +140,7 @@ func (r *RefreshTokenRepository) Rotate(
 		VALUES ($1, $2, $3)
 		RETURNING ` + refreshTokenColumns
 
-	rt, err := scanRefreshToken(r.pool.QueryRow(ctx, insertQuery, userID, newTokenHash, expiresAt))
+	rt, err := scanRefreshToken(tx.QueryRow(ctx, insertQuery, userID, newTokenHash, expiresAt))
 	if err != nil {
 		return nil, fmt.Errorf("insert new refresh token: %w", err)
 	}
