@@ -7,6 +7,7 @@ import (
 	"time"
 
 	"github.com/SidorinAnton/life-book/services/user-service/internal/model"
+	"github.com/SidorinAnton/life-book/shared/db"
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgxpool"
@@ -112,40 +113,30 @@ func (r *RefreshTokenRepository) Rotate(
 	now time.Time,
 	expiresAt time.Time,
 ) (*model.RefreshToken, error) {
-	tx, err := r.pool.Begin(ctx)
-	if err != nil {
-		return nil, fmt.Errorf("begin tx: %w", err)
-	}
-	defer func() {
-		_ = tx.Rollback(ctx)
-	}()
+	return db.WithTx(ctx, r.pool, func(tx pgx.Tx) (*model.RefreshToken, error) {
+		// Фиксируем единое время now из сервиса вместо NOW() в SQL, чтобы проверка срока жизни
+		const revokeQuery = `
+			UPDATE refresh_tokens
+			SET revoked_at = $2
+			WHERE token_hash = $1 AND revoked_at IS NULL AND expires_at > $2
+		`
+		cmdTag, err := tx.Exec(ctx, revokeQuery, oldTokenHash, now)
+		if err != nil {
+			return nil, fmt.Errorf("revoke old refresh token: %w", err)
+		}
+		if cmdTag.RowsAffected() == 0 {
+			return nil, ErrTokenNotFound
+		}
 
-	// Фиксируем единое время now из сервиса вместо NOW() в SQL, чтобы проверка срока жизни
-	// в Go и в Postgres опиралась на одну и ту же временную метку (и упрощала unit-тесты)
-	const revokeQuery = `
-		UPDATE refresh_tokens
-		SET revoked_at = $2
-		WHERE token_hash = $1 AND revoked_at IS NULL AND expires_at > $2
-	`
-	cmdTag, err := tx.Exec(ctx, revokeQuery, oldTokenHash, now)
-	if err != nil {
-		return nil, fmt.Errorf("revoke old refresh token: %w", err)
-	}
-	if cmdTag.RowsAffected() == 0 {
-		return nil, ErrTokenNotFound
-	}
+		const insertQuery = `
+			INSERT INTO refresh_tokens (user_id, token_hash, expires_at)
+			VALUES ($1, $2, $3)
+			RETURNING ` + refreshTokenColumns
 
-	const insertQuery = `
-		INSERT INTO refresh_tokens (user_id, token_hash, expires_at)
-		VALUES ($1, $2, $3)
-		RETURNING ` + refreshTokenColumns
-
-	rt, err := scanRefreshToken(tx.QueryRow(ctx, insertQuery, userID, newTokenHash, expiresAt))
-	if err != nil {
-		return nil, fmt.Errorf("insert new refresh token: %w", err)
-	}
-	if err := tx.Commit(ctx); err != nil {
-		return nil, fmt.Errorf("commit tx: %w", err)
-	}
-	return rt, nil
+		rt, err := scanRefreshToken(tx.QueryRow(ctx, insertQuery, userID, newTokenHash, expiresAt))
+		if err != nil {
+			return nil, fmt.Errorf("insert new refresh token: %w", err)
+		}
+		return rt, nil
+	})
 }
