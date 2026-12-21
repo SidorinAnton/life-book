@@ -1,0 +1,40 @@
+syntax = "proto3";
+
+package tag.v1;
+
+import "google/protobuf/timestamp.proto";
+import "tag/v1/tag.proto";
+
+option go_package = "github.com/SidorinAnton/life-book/proto/tag/v1;tagv1";
+
+service EntityTagService {
+  rpc ListTagsByEntity(ListTagsByEntityRequest) returns (ListTagsByEntityResponse);
+  rpc ListEntitiesByTag(ListEntitiesByTagRequest) returns (ListEntitiesByTagResponse);
+}
+
+message EntityTag {
+  string id = 1;
+  string user_id = 2;
+  string tag_id = 3;
+  string entity_type = 4;
+  string entity_id = 5;
+  google.protobuf.Timestamp created_at = 6;
+}
+
+message ListTagsByEntityRequest {
+  string entity_type = 1;
+  string entity_id = 2;
+}
+
+message ListTagsByEntityResponse {
+  repeated Tag tags = 1;
+}
+
+message ListEntitiesByTagRequest {
+  string tag_id = 1;
+  string entity_type = 2;
+}
+
+message ListEntitiesByTagResponse {
+  repeated EntityTag entity_tags = 1;
+}

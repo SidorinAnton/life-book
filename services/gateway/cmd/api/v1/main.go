@@ -9,7 +9,8 @@ import (
 	"syscall"
 	"time"
 
-	pb "github.com/SidorinAnton/life-book/proto/user/v1"
+	tagpb "github.com/SidorinAnton/life-book/proto/tag/v1"
+	uspb "github.com/SidorinAnton/life-book/proto/user/v1"
 	"github.com/SidorinAnton/life-book/services/gateway/internal/handler"
 	"github.com/SidorinAnton/life-book/services/gateway/internal/middleware"
 	"github.com/SidorinAnton/life-book/shared/config"
@@ -32,6 +33,7 @@ func main() {
 	logLevel := config.String("LOG_LEVEL", "debug")
 	httpAddr := config.String("GATEWAY_HTTP_ADDR", ":8080")
 	userSvcGrpcAddr := config.String("USER_SERVICE_GRPC_ADDR", "localhost:50051")
+	tagSvcGrpcAddr := config.String("TAG_SERVICE_GRPC_ADDR", "localhost:50052")
 
 	redisAddr := config.String("GATEWAY_REDIS_ADDR", "localhost:6379")
 	redisPassword := config.String("GATEWAY_REDIS_PASSWORD", "")
@@ -75,6 +77,18 @@ func main() {
 	}
 	defer connUserSvc.Close()
 
+	// Tag-Service
+	connTagSvc, err := grpc.NewClient(
+		tagSvcGrpcAddr,
+		grpc.WithTransportCredentials(insecure.NewCredentials()),
+		grpc.WithChainUnaryInterceptor(grpcx.UnaryClientMetadata()),
+	)
+	if err != nil {
+		log.Error("failed to dial tag-service", "addr", tagSvcGrpcAddr, "err", err)
+		os.Exit(1)
+	}
+	defer connTagSvc.Close()
+
 	redisClient, err := sharedredis.NewClient(ctx, sharedredis.RedisConfig{
 		Addr:     redisAddr,
 		Password: redisPassword,
@@ -92,13 +106,19 @@ func main() {
 
 	// 2. Клиенты и Хендлеры
 	// User-Service
-	userSvcAuthClient := pb.NewAuthServiceClient(connUserSvc)
-	userSvcProfileClient := pb.NewProfileServiceClient(connUserSvc)
-	userSvcSettingsClient := pb.NewSettingsServiceClient(connUserSvc)
+	userSvcAuthClient := uspb.NewAuthServiceClient(connUserSvc)
+	userSvcProfileClient := uspb.NewProfileServiceClient(connUserSvc)
+	userSvcSettingsClient := uspb.NewSettingsServiceClient(connUserSvc)
 
 	authHandler := handler.NewAuthHandler(userSvcAuthClient, log)
 	profileHandler := handler.NewProfileHandler(userSvcProfileClient, log)
 	settingsHandler := handler.NewSettingsHandler(userSvcSettingsClient, log)
+
+	// Tag-Service
+	tagSvcClient := tagpb.NewTagServiceClient(connTagSvc)
+	entityTagSvcClient := tagpb.NewEntityTagServiceClient(connTagSvc)
+
+	tagHandler := handler.NewTagHandler(tagSvcClient, entityTagSvcClient, log)
 
 	// 3. Маршруты
 	// Для healthz, readyz, metrics
@@ -128,13 +148,24 @@ func main() {
 	mux.HandleFunc("POST /api/v1/auth/logout", authHandler.Logout)
 
 	// Защищённые эндпоинты — JWT-middleware.
-	protected := http.NewServeMux()
-	protected.HandleFunc("GET /api/v1/users/me", profileHandler.Get)
-	protected.HandleFunc("PATCH /api/v1/users/me", profileHandler.PatchUpdate)
-	protected.HandleFunc("GET /api/v1/users/me/settings", settingsHandler.Get)
-	protected.HandleFunc("PATCH /api/v1/users/me/settings", settingsHandler.PatchUpdate)
+	protectedUser := http.NewServeMux()
+	protectedUser.HandleFunc("GET   /api/v1/users/me", profileHandler.Get)
+	protectedUser.HandleFunc("PATCH /api/v1/users/me", profileHandler.PatchUpdate)
+	protectedUser.HandleFunc("GET   /api/v1/users/me/settings", settingsHandler.Get)
+	protectedUser.HandleFunc("PATCH /api/v1/users/me/settings", settingsHandler.PatchUpdate)
 
-	mux.Handle("/api/v1/users/", middleware.JWTAuth(accessSecret)(protected))
+	protectedTag := http.NewServeMux()
+	protectedTag.HandleFunc("GET    /api/v1/tags", tagHandler.List)
+	protectedTag.HandleFunc("POST   /api/v1/tags", tagHandler.Create)
+	protectedTag.HandleFunc("GET    /api/v1/tags/entities", tagHandler.ListByEntity)
+	protectedTag.HandleFunc("GET    /api/v1/tags/{id}", tagHandler.Get)
+	protectedTag.HandleFunc("PATCH  /api/v1/tags/{id}", tagHandler.PatchUpdate)
+	protectedTag.HandleFunc("DELETE /api/v1/tags/{id}", tagHandler.Delete)
+	protectedTag.HandleFunc("GET    /api/v1/tags/{id}/entities", tagHandler.ListEntitiesByTag)
+
+	mux.Handle("/api/v1/users/", middleware.JWTAuth(accessSecret)(protectedUser))
+	mux.Handle("/api/v1/tags", middleware.JWTAuth(accessSecret)(protectedTag))
+	mux.Handle("/api/v1/tags/", middleware.JWTAuth(accessSecret)(protectedTag))
 
 	// 4. Общая обвязка:
 	//    RequestID -> Logging -> Recovery,

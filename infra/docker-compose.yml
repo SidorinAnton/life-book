@@ -36,6 +36,7 @@ services:
       RATE_LIMIT_RPS: ${RATE_LIMIT_RPS}
       GATEWAY_REDIS_PASSWORD: ${GATEWAY_REDIS_PASSWORD}
       USER_SERVICE_GRPC_ADDR: user-service-app:${USER_SERVICE_GRPC_PORT}
+      TAG_SERVICE_GRPC_ADDR: tag-service-app:${TAG_SERVICE_GRPC_PORT}
     ports:
       - "${GATEWAY_HTTP_PORT}:${GATEWAY_HTTP_PORT}"
     depends_on:
@@ -116,8 +117,75 @@ services:
       - user-service-net
       - app-net
 
+  # ================ Tag Service ===========================
+  tag-service-postgres:
+    image: postgres:18-alpine
+    container_name: lifebook-tag-service-postgres
+    environment:
+      POSTGRES_DB: ${TAG_SERVICE_DB_NAME}
+      POSTGRES_USER: ${TAG_SERVICE_DB_USER}
+      POSTGRES_PASSWORD: ${TAG_SERVICE_DB_PASSWORD}
+    ports:
+      - "${TAG_SERVICE_DB_PORT}:5432"
+    volumes:
+      - tag-service-pgdata:/var/lib/postgresql/18/docker
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U ${TAG_SERVICE_DB_USER} -d ${TAG_SERVICE_DB_NAME}"]
+      interval: 5s
+      timeout: 5s
+      retries: 10
+      start_period: 10s
+    networks:
+      - tag-service-net
+
+  tag-service-migrate:
+    build:
+      context: ..
+      dockerfile: services/tag-service/Dockerfile
+    container_name: lifebook-tag-service-migrate
+    restart: "no"
+    env_file:
+      - ../.env
+    environment:
+      APP_ENV: ${APP_ENV}
+      LOG_LEVEL: ${LOG_LEVEL}
+      TAG_SERVICE_DB_DATABASE_URL: postgres://${TAG_SERVICE_DB_USER}:${TAG_SERVICE_DB_PASSWORD}@tag-service-postgres:5432/${TAG_SERVICE_DB_NAME}?sslmode=disable
+    command: ["./migrate", "-dir=up", "-path=migrations"]
+    depends_on:
+      tag-service-postgres:
+        condition: service_healthy
+    networks:
+      - tag-service-net
+
+  tag-service-app:
+    build:
+      context: ..
+      dockerfile: services/tag-service/Dockerfile
+    container_name: lifebook-tag-service-app
+    env_file:
+      - ../.env
+    environment:
+      APP_ENV: ${APP_ENV}
+      LOG_LEVEL: ${LOG_LEVEL}
+      TAG_SERVICE_HTTP_PORT: ${TAG_SERVICE_HTTP_PORT}
+      TAG_SERVICE_DB_DATABASE_URL: postgres://${TAG_SERVICE_DB_USER}:${TAG_SERVICE_DB_PASSWORD}@tag-service-postgres:5432/${TAG_SERVICE_DB_NAME}?sslmode=disable
+    depends_on:
+      tag-service-migrate:
+        condition: service_completed_successfully
+    healthcheck:
+      test: ["CMD-SHELL", "wget -qO- http://localhost:${TAG_SERVICE_HTTP_PORT}/readyz || exit 1"]
+      interval: 5s
+      timeout: 3s
+      retries: 5
+      start_period: 10s
+    networks:
+      - tag-service-net
+      - app-net
+
+
 volumes:
   user-service-pgdata:
+  tag-service-pgdata:
 
 networks:
   app-net:
@@ -125,5 +193,7 @@ networks:
   gateway-net:
     driver: bridge
   user-service-net:
+    driver: bridge
+  tag-service-net:
     driver: bridge
 
