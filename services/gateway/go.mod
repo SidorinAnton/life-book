@@ -3,7 +3,7 @@ module github.com/SidorinAnton/life-book/services/gateway
 go 1.26.6
 
 require (
-	github.com/SidorinAnton/life-book/proto v0.0.0-20261215085148-594ec533051c
+	github.com/SidorinAnton/life-book/proto v0.0.0-20261221232647-0b48474bfc76
 	github.com/SidorinAnton/life-book/shared v0.0.0-20261219232947-be6da09d9387
 	github.com/golang-jwt/jwt/v5 v5.4.0
 	github.com/google/uuid v1.6.0
