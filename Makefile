@@ -14,13 +14,26 @@ help: ## Показать доступные команды
 env: ## Создать .env из .env.example, если его ещё нет
 	@if [ ! -f $(ENV_FILE) ]; then cp .env.example $(ENV_FILE) && echo "Создан $(ENV_FILE)"; else echo "$(ENV_FILE) уже существует"; fi
 
+kafka-render-topics:
+	@jq -r \
+		--argjson def_p 3 \
+		--argjson def_r 1 \
+		'(.defaults // {}) as $$d | ($$d.partitions // $$def_p) as $$dp | ($$d.replication_factor // $$def_r) as $$dr | ($$d.config // {}) as $$dc | (.topics // [])[] | (.config // {}) as $$tc | ($$dc + $$tc) as $$cfg | [.name, (.partitions // $$dp), (.replication_factor // $$dr), ([$$cfg | to_entries[] | "\(.key)=\(.value)"] | join(","))] | join("|")' \
+		infra/kafka/topics.json > infra/kafka/.topics.generated
 
 # ######### Compose #########
 compose-up: env ## Поднять весь стек через Docker Compose
 	docker compose -f $(COMPOSE_FILE) --env-file $(ENV_FILE) up -d --build
 
-compose-infra-up: env ## Поднять только инфраструктуру через Docker Compose
-	docker compose -f $(COMPOSE_FILE) --env-file $(ENV_FILE) up -d user-service-postgres 
+compose-infra-up: env kafka-render-topics ## Поднять только инфраструктуру через Docker Compose
+	docker compose -f $(COMPOSE_FILE) --env-file $(ENV_FILE) up -d \
+		kafka \
+		kafka-init \
+		kafbat-ui \
+		gateway-redis \
+		user-service-postgres \
+		tag-service-postgres
+
 
 compose-down: ## Остановить и удалить контейнеры
 	docker compose -f $(COMPOSE_FILE) --env-file $(ENV_FILE) down -v

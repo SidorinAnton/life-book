@@ -1,0 +1,43 @@
+{
+  "defaults": {
+    "partitions": 3,
+    "replication_factor": 1,
+    "config": {
+      "cleanup.policy": "delete",
+      "min.insync.replicas": "1"
+    }
+  },
+  "topics": [
+    {
+      "name": "debug.events",
+      "partitions": 1,
+      "config": {
+        "retention.ms": "86400000"
+      }
+    },
+    {
+      "name": "user.registered",
+      "config": {
+        "retention.ms": "604800000"
+      }
+    },
+    {
+      "name": "user.registered.dlq",
+      "config": {
+        "retention.ms": "2592000000"
+      }
+    },
+    {
+      "name": "tag.deleted",
+      "config": {
+        "retention.ms": "604800000"
+      }
+    },
+    {
+      "name": "tag.deleted.dlq",
+      "config": {
+        "retention.ms": "2592000000"
+      }
+    }
+  ]
+}
