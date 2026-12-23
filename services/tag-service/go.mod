@@ -3,8 +3,8 @@ module github.com/SidorinAnton/life-book/services/tag-service
 go 1.26.6
 
 require (
-	github.com/SidorinAnton/life-book/proto v0.0.0-20261221232647-0b48474bfc76
-	github.com/SidorinAnton/life-book/shared v0.0.0-20261219232947-be6da09d9387
+	github.com/SidorinAnton/life-book/proto v0.0.0-20261223093637-f3151435b9a0
+	github.com/SidorinAnton/life-book/shared v0.0.0-20261223093637-f3151435b9a0
 	github.com/google/uuid v1.6.0
 	github.com/jackc/pgx/v5 v5.13.0
 	golang.org/x/sync v0.25.0
@@ -71,9 +71,9 @@ require (
 	go.uber.org/atomic v1.12.0 // indirect
 	go.uber.org/multierr v1.11.0 // indirect
 	go.yaml.in/yaml/v3 v3.0.6 // indirect
-	golang.org/x/crypto v0.61.0 // indirect
+	golang.org/x/crypto v0.62.0 // indirect
 	golang.org/x/net v0.65.0 // indirect
 	golang.org/x/sys v0.51.0 // indirect
 	golang.org/x/text v0.45.0 // indirect
-	google.golang.org/genproto/googleapis/rpc v0.0.0-20261214173527-5f09e1c32006 // indirect
+	google.golang.org/genproto/googleapis/rpc v0.0.0-20261221170044-6871568f69e5 // indirect
 )
