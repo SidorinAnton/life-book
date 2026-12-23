@@ -17,6 +17,7 @@ import (
 	"github.com/SidorinAnton/life-book/shared/grpcx"
 	"github.com/SidorinAnton/life-book/shared/httpx"
 	"github.com/SidorinAnton/life-book/shared/logger"
+	"github.com/SidorinAnton/life-book/shared/observability"
 	sharedredis "github.com/SidorinAnton/life-book/shared/redis"
 	"github.com/SidorinAnton/life-book/shared/server"
 	"google.golang.org/grpc"
@@ -121,25 +122,13 @@ func main() {
 	tagHandler := handler.NewTagHandler(tagSvcClient, entityTagSvcClient, log)
 
 	// 3. Маршруты
-	// Для healthz, readyz, metrics
-	mux := http.NewServeMux()
-	mux.HandleFunc("GET /healthz", func(w http.ResponseWriter, r *http.Request) {
-		w.WriteHeader(http.StatusOK)
-		_, _ = w.Write([]byte("ok"))
+	// healthz, readyz, metrics
+	healthHandler := observability.NewHealthHandler(log)
+	healthHandler.RegisterCheck("redis", func(ctx context.Context) error {
+		return redisClient.Ping(ctx).Err()
 	})
-	mux.HandleFunc("GET /readyz", func(w http.ResponseWriter, r *http.Request) {
-		pingCtx, cancel := context.WithTimeout(r.Context(), 2*time.Second)
-		defer cancel()
 
-		if err := redisClient.Ping(pingCtx).Err(); err != nil {
-			log.WarnContext(r.Context(), "readiness check failed: redis ping error", "err", err)
-			httpx.WriteError(w, r, http.StatusServiceUnavailable, "not_ready", "redis is unavailable")
-			return
-		}
-
-		w.WriteHeader(http.StatusOK)
-		_, _ = w.Write([]byte("ok"))
-	})
+	mux := healthHandler.Handler()
 
 	// Публичные auth-эндпоинты
 	mux.HandleFunc("POST /api/v1/auth/register", authHandler.Register)

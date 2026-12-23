@@ -17,6 +17,7 @@ import (
 	"github.com/SidorinAnton/life-book/shared/grpcx"
 	"github.com/SidorinAnton/life-book/shared/httpx"
 	"github.com/SidorinAnton/life-book/shared/logger"
+	"github.com/SidorinAnton/life-book/shared/observability"
 	"github.com/SidorinAnton/life-book/shared/server"
 	"golang.org/x/sync/errgroup"
 	"google.golang.org/grpc"
@@ -48,9 +49,10 @@ func main() {
 	defer pool.Close()
 
 	// 2. Репозитории
+	outboxRepo := repository.NewOutboxRepository(pool, 0)
 	userRepo := repository.NewUserRepository(pool)
 	tokenRepo := repository.NewRefreshTokenRepository(pool)
-	regRepo := repository.NewUserRegistrationRepository(pool)
+	regRepo := repository.NewUserRegistrationRepository(pool, outboxRepo)
 	profileRepo := repository.NewProfileRepository(pool)
 	settingsRepo := repository.NewSettingsRepository(pool)
 
@@ -85,25 +87,11 @@ func main() {
 	pb.RegisterSettingsServiceServer(grpcSrv, handler.NewSettingsServer(settingsSvc, log))
 
 	// 5. HTTP-сервер для healthz, readyz, metrics
-	mux := http.NewServeMux()
-	mux.HandleFunc("GET /healthz", func(w http.ResponseWriter, r *http.Request) {
-		w.WriteHeader(http.StatusOK)
-		_, _ = w.Write([]byte("ok"))
+	healthHandler := observability.NewHealthHandler(log)
+	healthHandler.RegisterCheck("postgres", func(ctx context.Context) error {
+		return pool.Ping(ctx)
 	})
-	mux.HandleFunc("GET /readyz", func(w http.ResponseWriter, r *http.Request) {
-		pingCtx, cancel := context.WithTimeout(r.Context(), 2*time.Second)
-		defer cancel()
-		if err := pool.Ping(pingCtx); err != nil {
-			log.WarnContext(r.Context(), "readiness check failed", "err", err)
-			http.Error(w, "postgres unavailable", http.StatusServiceUnavailable)
-			return
-		}
-		w.WriteHeader(http.StatusOK)
-		_, _ = w.Write([]byte("ready"))
-	})
-	// mux.HandleFunc("GET /metrics", func(w http.ResponseWriter, r *http.Request) {
-	//
-	// })
+	mux := healthHandler.Handler()
 
 	httpSrv := &http.Server{
 		Addr:         ":" + httpPort,
