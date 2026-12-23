@@ -44,6 +44,11 @@ func WithUserID(ctx context.Context, userID string) context.Context {
 	return context.WithValue(ctx, userIDCtxKey{}, userID)
 }
 
+// Достаёт user_id из context
+func UserIDFromContext(ctx context.Context) (string, bool) {
+	v, ok := ctx.Value(userIDCtxKey{}).(string)
+	return v, ok && v != ""
+}
 
 func ExtractUserID(ctx context.Context) (uuid.UUID, error) {
 	rawID, ok := UserIDFromContext(ctx)
@@ -55,13 +60,6 @@ func ExtractUserID(ctx context.Context) (uuid.UUID, error) {
 		return uuid.Nil, fmt.Errorf("%w: invalid user_id format", shaerrors.ErrInvalidInput)
 	}
 	return id, nil
-}
-
-
-// Достаёт user_id из context
-func UserIDFromContext(ctx context.Context) (string, bool) {
-	v, ok := ctx.Value(userIDCtxKey{}).(string)
-	return v, ok && v != ""
 }
 
 // Кладёт trace_id в context
