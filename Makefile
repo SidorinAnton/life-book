@@ -88,6 +88,7 @@ proto: ## Сгенерировать Go-код из .proto контрактов
 		-I $(PROTO_DIR) \
 		--go_out=$(PROTO_DIR) --go_opt=paths=source_relative \
 		--go-grpc_out=$(PROTO_DIR) --go-grpc_opt=paths=source_relative \
+		$(PROTO_DIR)/events/user/v1/user_registered.proto \
 		$(PROTO_DIR)/user/v1/auth.proto \
 		$(PROTO_DIR)/user/v1/profile.proto \
 		$(PROTO_DIR)/user/v1/settings.proto \

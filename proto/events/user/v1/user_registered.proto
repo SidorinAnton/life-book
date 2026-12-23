@@ -1,0 +1,30 @@
+syntax = "proto3";
+
+package events.user.v1;
+
+option go_package = "github.com/SidorinAnton/life-book/proto/events/user/v1;usereventsv1";
+
+// UserRegistered -- событие "пользователь зарегистрировался".
+//
+// Публикует: user-service (через outbox, в той же транзакции, что и INSERT users).
+// Потребляет: tag-service (seed системных тегов через inbox).
+//
+// Kafka-топик: "user.registered"
+// Partition key: user_id (строкой) -- гарантирует порядок событий одного пользователя.
+// Формат значения: protobuf bytes (это сообщение, сериализованное через proto.Marshal).
+message UserRegistered {
+  // event_id -- uuid v7 (сортируемый по времени), генерируется продюсером
+  // в момент записи в outbox. Используется консьюмером как ключ идемпотентности
+  // в таблице consumer_inbox (PK: consumer_group + event_id).
+  string event_id = 1;
+
+  // user_id -- идентификатор пользователя (uuid), он же partition key.
+  string user_id = 2;
+
+  // email -- на момент регистрации (нормализованный, lowercase).
+  // Может пригодиться другим консьюмерам (например, welcome-письмо).
+  string email = 3;
+
+  // created_at -- момент регистрации, RFC3339 (UTC).
+  string created_at = 4;
+}

@@ -95,10 +95,18 @@ func (m *mockRefreshTokenStore) Rotate(
 // ======================== Registration ========================
 
 type mockRegistrationStore struct {
-	registerFn func(ctx context.Context, params repository.CreateRegistrationParams) (*model.RegistrationResult, error)
+	registerFn func(
+		ctx context.Context,
+		params repository.CreateRegistrationParams,
+		buildOutbox repository.OutboxRecordBuilder,
+	) (*model.RegistrationResult, error)
 }
 
-func (m *mockRegistrationStore) RegisterUserWithToken(ctx context.Context, params repository.CreateRegistrationParams) (*model.RegistrationResult, error) {
+func (m *mockRegistrationStore) RegisterUserWithToken(
+	ctx context.Context,
+	params repository.CreateRegistrationParams,
+	buildOutbox repository.OutboxRecordBuilder,
+) (*model.RegistrationResult, error) {
 	if m.registerFn == nil {
 		return &model.RegistrationResult{
 			User:    &model.User{ID: uuid.New(), Email: params.Email, Role: model.RoleUser, Status: model.StatusActive},
@@ -106,5 +114,5 @@ func (m *mockRegistrationStore) RegisterUserWithToken(ctx context.Context, param
 			Profile: &model.Profile{ID: uuid.New()},
 		}, nil
 	}
-	return m.registerFn(ctx, params)
+	return m.registerFn(ctx, params, buildOutbox)
 }

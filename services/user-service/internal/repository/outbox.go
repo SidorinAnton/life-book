@@ -1,0 +1,306 @@
+package repository
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"time"
+
+	"github.com/SidorinAnton/life-book/shared/messaging"
+	"github.com/jackc/pgx/v5"
+	"github.com/jackc/pgx/v5/pgxpool"
+)
+
+// defaultOutboxLeaseTTL -- сколько запись "занята" воркером в статусе processing.
+// Если воркер упал, не успев пометить published/failed, запись "зависает" в
+// processing. По истечении lease другой воркер может её перехватить (см. ClaimPending).
+//
+// В реальности lease часто делают через heartbeat: воркер продлевает locked_until
+// каждые N секунд, пока работает.
+const defaultOutboxLeaseTTL = 30 * time.Second
+
+const outboxColumns = `
+	id,
+	event_id,
+	event_type,
+	topic,
+	partition_key,
+	payload,
+	headers,
+	status,
+	attempts,
+	max_attempts,
+	next_attempt_at,
+	last_error,
+	worker_id,
+	locked_until,
+	created_at,
+	published_at
+`
+
+func scanOutboxRecord(row pgx.Row) (messaging.OutboxRecord, error) {
+	var (
+		rec           messaging.OutboxRecord
+		headersJSON   []byte
+		lastError     *string
+		workerID      *string
+		lockedUntil   *time.Time
+		publishedAt   *time.Time
+		nextAttemptAt time.Time
+		createdAt     time.Time
+		status        string
+	)
+
+	err := row.Scan(
+		&rec.ID,
+		&rec.EventID,
+		&rec.EventType,
+		&rec.Topic,
+		&rec.PartitionKey,
+		&rec.Payload,
+		&headersJSON,
+		&status,
+		&rec.Attempts,
+		&rec.MaxAttempts,
+		&nextAttemptAt,
+		&lastError,
+		&workerID,
+		&lockedUntil,
+		&createdAt,
+		&publishedAt,
+	)
+	if err != nil {
+		return rec, err
+	}
+
+	rec.Status = messaging.OutboxStatus(status)
+	rec.NextAttemptAt = nextAttemptAt
+	rec.CreatedAt = createdAt
+
+	if lastError != nil {
+		rec.LastError = *lastError
+	}
+	if publishedAt != nil {
+		rec.PublishedAt = publishedAt
+	}
+	if len(headersJSON) > 0 {
+		headers := map[string]string{}
+		if err := json.Unmarshal(headersJSON, &headers); err != nil {
+			return rec, fmt.Errorf("unmarshal outbox headers: %w", err)
+		}
+		rec.Headers = headers
+	}
+	return rec, nil
+}
+
+//   - ClaimPending делают через SELECT ... FOR UPDATE SKIP LOCKED (как здесь)
+//     или через advisory locks / queue-таблицы (pgmq, River, watermill).
+//   - Метрики (outbox_lag_seconds, outbox_pending_count, outbox_publish_errors_total)
+//     вешают на каждый метод -- чтобы видеть, что relay не отстаёт.
+type OutboxRepository struct {
+	pool     *pgxpool.Pool
+	leaseTTL time.Duration
+}
+
+func NewOutboxRepository(pool *pgxpool.Pool, leaseTTL time.Duration) *OutboxRepository {
+	if leaseTTL <= 0 {
+		leaseTTL = defaultOutboxLeaseTTL
+	}
+	return &OutboxRepository{pool: pool, leaseTTL: leaseTTL}
+}
+
+// Enqueue пишет событие в outbox ВНУТРИ переданной транзакции.
+func (r *OutboxRepository) Enqueue(ctx context.Context, tx pgx.Tx, rec messaging.OutboxRecord) error {
+	if tx == nil {
+		return errors.New("outbox enqueue: tx is required (must be same tx as business write)")
+	}
+	if rec.EventID == "" {
+		return errors.New("outbox enqueue: event_id is required")
+	}
+	if rec.EventType == "" {
+		return errors.New("outbox enqueue: event_type is required")
+	}
+	if rec.Topic == "" {
+		return errors.New("outbox enqueue: topic is required")
+	}
+	if len(rec.Payload) == 0 {
+		return errors.New("outbox enqueue: payload is required")
+	}
+
+	headersJSON, err := rec.HeadersJSON()
+	if err != nil {
+		return fmt.Errorf("outbox enqueue: marshal headers: %w", err)
+	}
+
+	if rec.PartitionKey == "" {
+		return errors.New("outbox enqueue: partition_key is required")
+	}
+
+	var maxAttempts *int
+	if rec.MaxAttempts > 0 {
+		v := rec.MaxAttempts
+		maxAttempts = &v
+	}
+
+	const query = `
+		INSERT INTO outbox (event_id, event_type, topic, partition_key, payload, headers, max_attempts)
+		VALUES ($1, $2, $3, $4, $5, $6, COALESCE($7, 10))
+	`
+	_, err = tx.Exec(ctx, query,
+		rec.EventID,
+		rec.EventType,
+		rec.Topic,
+		rec.PartitionKey,
+		rec.Payload,
+		headersJSON,
+		maxAttempts,
+	)
+	if err != nil {
+		return fmt.Errorf("outbox enqueue: insert: %w", err)
+	}
+	return nil
+}
+
+// ClaimPending забирает пачку pending-записей (или зависших processing с
+// истёкшим lease) и помечает их processing.
+//
+// SQL:
+//   - CTE claimed: SELECT ... FOR UPDATE SKIP LOCKED -- блокирует выбранные
+//     строки от других воркеров, но НЕ ждёт их (SKIP LOCKED). Это позволяет
+//     N воркерам параллельно разбирать outbox без конфликтов.
+//   - Основной UPDATE: ставит status='processing', worker_id, locked_until.
+//   - RETURNING: возвращает обновлённые строки -- их relay опубликует.
+//   - Иногда добавляют ORDER BY created_at (FIFO) -- здесь ORDER BY next_attempt_at
+//     (что раньше готово к попытке, то и берём; для pending next_attempt_at = created_at,
+//     так что фактически FIFO).
+func (r *OutboxRepository) ClaimPending(ctx context.Context, batchSize int, workerID string) ([]messaging.OutboxRecord, error) {
+	if batchSize <= 0 {
+		batchSize = 10
+	}
+	if workerID == "" {
+		workerID = "outbox-relay"
+	}
+
+	leaseUntil := time.Now().UTC().Add(r.leaseTTL)
+
+	const query = `
+		WITH claimed AS (
+			SELECT id
+			FROM outbox
+			WHERE (status = 'pending' AND next_attempt_at <= NOW())
+			   OR (status = 'processing' AND locked_until < NOW())
+			ORDER BY next_attempt_at
+			LIMIT $1
+			FOR UPDATE SKIP LOCKED
+		)
+		
+		UPDATE outbox o
+		SET status = 'processing',
+		    worker_id = $2,
+		    locked_until = $3
+		FROM claimed
+		WHERE o.id = claimed.id
+		RETURNING ` + outboxColumns
+
+	rows, err := r.pool.Query(ctx, query, batchSize, workerID, leaseUntil)
+	if err != nil {
+		return nil, fmt.Errorf("outbox claim pending: %w", err)
+	}
+	defer rows.Close()
+
+	records := make([]messaging.OutboxRecord, 0, batchSize)
+	for rows.Next() {
+		rec, err := scanOutboxRecord(rows)
+		if err != nil {
+			return nil, fmt.Errorf("outbox claim pending: scan: %w", err)
+		}
+		records = append(records, rec)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, fmt.Errorf("outbox claim pending: iterate: %w", err)
+	}
+	return records, nil
+}
+
+// MarkPublished помечает запись как успешно опубликованную.
+func (r *OutboxRepository) MarkPublished(ctx context.Context, id string, publishedAt time.Time) error {
+	const query = `
+		UPDATE outbox
+		SET status = 'published',
+		    published_at = $2,
+		    locked_until = NULL,
+		    last_error = NULL
+		WHERE id = $1
+	`
+	if _, err := r.pool.Exec(ctx, query, id, publishedAt); err != nil {
+		return fmt.Errorf("outbox mark published: %w", err)
+	}
+	return nil
+}
+
+// MarkRetry помечает запись на повторную попытку с backoff.
+// nextAttemptAt вычисляет Relay (через backoff(attempts)) и передаёт сюда --
+// репозиторий не знает про политику backoff.
+func (r *OutboxRepository) MarkRetry(ctx context.Context, id string, attempts int, nextAttemptAt time.Time, lastErr string) error {
+	const query = `
+		UPDATE outbox
+		SET status = 'pending',
+		    attempts = $2,
+		    next_attempt_at = $3,
+		    last_error = $4,
+		    locked_until = NULL,
+		    worker_id = NULL
+		WHERE id = $1
+	`
+	if _, err := r.pool.Exec(ctx, query, id, attempts, nextAttemptAt, lastErr); err != nil {
+		return fmt.Errorf("outbox mark retry: %w", err)
+	}
+	return nil
+}
+
+// MarkFailed помечает запись как окончательно проваленную (исчерпаны попытки).
+// Aлерт в Prometheus (outbox_failed_count > 0) + дашборд в Grafana + ручной retry через админку.
+func (r *OutboxRepository) MarkFailed(ctx context.Context, id string, attempts int, lastErr string) error {
+	const query = `
+		UPDATE outbox
+		SET status = 'failed',
+		    attempts = $2,
+		    last_error = $3,
+		    locked_until = NULL,
+		    worker_id = NULL
+		WHERE id = $1
+	`
+	if _, err := r.pool.Exec(ctx, query, id, attempts, lastErr); err != nil {
+		return fmt.Errorf("outbox mark failed: %w", err)
+	}
+	return nil
+}
+
+// DeletePublishedBefore удаляет published-записи старше cutoff.
+//
+// В реальности:
+//   - Удаляют батчами (LIMIT 1000 в подзапросе), чтобы не держать долгую
+//     блокировку на большой таблице. DELETE ... WHERE ... LIMIT 1000 в цикле.
+//   - Или партиционируют таблицу по created_at (RANGE partition) и делают
+//     DROP PARTITION — мгновенно, без блокировок. Это стандарт для больших
+//     outbox-таблиц (и для любых логов/событий).
+//   - failed-записи НЕ удаляют (нужен ручной разбор) — или архивируют в
+//     отдельную таблицу outbox_failed для аудита.
+func (r *OutboxRepository) DeletePublishedBefore(ctx context.Context, cutoff time.Time) (int64, error) {
+	const query = `
+		DELETE FROM outbox
+		WHERE status = 'published'
+		  AND published_at IS NOT NULL
+		  AND published_at < $1
+	`
+	cmdTag, err := r.pool.Exec(ctx, query, cutoff)
+	if err != nil {
+		return 0, fmt.Errorf("outbox delete published before: %w", err)
+	}
+	return cmdTag.RowsAffected(), nil
+}
+
+// compile-time проверка: OutboxRepository реализует messaging.OutboxStore.
+// Если сигнатуры разойдутся -- ошибка компиляции здесь, а не в cmd/worker.
+var _ messaging.OutboxStore = (*OutboxRepository)(nil)

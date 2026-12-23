@@ -91,6 +91,41 @@ CREATE TABLE IF NOT EXISTS settings (
     CONSTRAINT chk_settings_privacy CHECK (privacy IN ('private', 'public', 'shared'))
 );
 
+CREATE TABLE IF NOT EXISTS outbox (
+    id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+    event_id TEXT NOT NULL UNIQUE,
+    event_type TEXT NOT NULL,  -- 'user.registered', 'tag.deleted', ...
+    topic TEXT NOT NULL,
+    partition_key TEXT NOT NULL,
+    payload BYTEA NOT NULL,
+    headers JSONB NOT NULL DEFAULT '{}'::jsonb,
+    status TEXT NOT NULL DEFAULT 'pending',
+    attempts INT NOT NULL DEFAULT 0,
+    max_attempts INT NOT NULL DEFAULT 10,
+    next_attempt_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+    last_error TEXT,
+    worker_id TEXT,
+    locked_until TIMESTAMPTZ,
+    created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+    published_at TIMESTAMPTZ,
+
+    CONSTRAINT chk_outbox_status CHECK (status IN ('pending', 'processing', 'published', 'failed')),
+    CONSTRAINT chk_outbox_attempts CHECK (attempts >= 0),
+    CONSTRAINT chk_outbox_max_attempts CHECK (max_attempts > 0)
+);
+
+CREATE INDEX IF NOT EXISTS idx_outbox_pending
+    ON outbox (next_attempt_at)
+    WHERE status = 'pending';
+CREATE INDEX IF NOT EXISTS idx_outbox_processing
+    ON outbox (locked_until)
+    WHERE status = 'processing';
+CREATE INDEX IF NOT EXISTS idx_outbox_published_at
+    ON outbox (published_at)
+    WHERE status = 'published';
+CREATE INDEX IF NOT EXISTS idx_outbox_partition_key
+    ON outbox (partition_key);
+
 
 CREATE INDEX IF NOT EXISTS idx_users_non_user_role
     ON users (role)
@@ -110,6 +145,13 @@ DROP INDEX IF EXISTS idx_profiles_user_id;
 DROP INDEX IF EXISTS idx_refresh_tokens_user_id;
 
 DROP INDEX IF EXISTS idx_users_non_user_role;
+
+DROP INDEX IF EXISTS idx_outbox_partition_key;
+DROP INDEX IF EXISTS idx_outbox_published_at;
+DROP INDEX IF EXISTS idx_outbox_processing;
+DROP INDEX IF EXISTS idx_outbox_pending;
+
+DROP TABLE IF EXISTS outbox;
 
 DROP TABLE IF EXISTS settings;
 

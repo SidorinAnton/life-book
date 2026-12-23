@@ -11,12 +11,16 @@ import (
 	"strings"
 	"time"
 
+	usereventsv1 "github.com/SidorinAnton/life-book/proto/events/user/v1"
 	"github.com/SidorinAnton/life-book/services/user-service/internal/model"
 	"github.com/SidorinAnton/life-book/services/user-service/internal/repository"
+	"github.com/SidorinAnton/life-book/shared/messaging"
+	"github.com/SidorinAnton/life-book/shared/meta"
 	"github.com/SidorinAnton/life-book/shared/shaerrors"
 	"github.com/golang-jwt/jwt/v5"
 	"github.com/google/uuid"
 	"golang.org/x/crypto/bcrypt"
+	"google.golang.org/protobuf/proto"
 )
 
 var (
@@ -39,7 +43,11 @@ type RefreshTokenStore interface {
 }
 
 type UserRegistrationStore interface {
-	RegisterUserWithToken(ctx context.Context, params repository.CreateRegistrationParams) (*model.RegistrationResult, error)
+	RegisterUserWithToken(
+		ctx context.Context,
+		params repository.CreateRegistrationParams,
+		buildOutbox repository.OutboxRecordBuilder,
+	) (*model.RegistrationResult, error)
 }
 
 type AuthConfig struct {
@@ -120,7 +128,11 @@ func (s *AuthService) Register(
 	refreshHash := s.HashRefreshToken(rawRefresh)
 	refreshExpiresAt := now.Add(s.cfg.RefreshTTL)
 
-	// 5. Атомарно создаём пользователя, refresh-токен и стартовый профиль в БД
+	// 5. Атомарно создаём пользователя, refresh-токен, стартовый профиль и событие user.registered в outbox
+	buildOutbox := func(user *model.User) (messaging.OutboxRecord, error) {
+		return buildUserRegisteredOutbox(ctx, user)
+	}
+
 	result, err := s.register.RegisterUserWithToken(
 		ctx,
 		repository.CreateRegistrationParams{
@@ -131,6 +143,7 @@ func (s *AuthService) Register(
 			TokenHash:      refreshHash,
 			TokenExpiresAt: refreshExpiresAt,
 		},
+		buildOutbox,
 	)
 	if err != nil {
 		if errors.Is(err, repository.ErrUserAlreadyExists) {
@@ -339,4 +352,61 @@ func normalizeAndValidateEmail(email string) (string, error) {
 		return "", fmt.Errorf("%w: invalid email", shaerrors.ErrInvalidInput)
 	}
 	return clean, nil
+}
+
+// buildUserRegisteredOutbox собирает OutboxRecord для события user.registered.
+// Вызывается внутри транзакции регистрации, после INSERT users — user.ID уже
+// известен. Возвращает OutboxRecord, который репозиторий запишет в outbox
+// в той же транзакции.
+func buildUserRegisteredOutbox(ctx context.Context, user *model.User) (messaging.OutboxRecord, error) {
+	if user == nil {
+		return messaging.OutboxRecord{}, errors.New("build user.registered outbox: user is nil")
+	}
+
+	eventID, err := uuid.NewV7()
+	if err != nil {
+		return messaging.OutboxRecord{}, fmt.Errorf("generate event_id (uuid v7): %w", err)
+	}
+	eventIDStr := eventID.String()
+
+	payload, err := proto.Marshal(&usereventsv1.UserRegistered{
+		EventId:   eventIDStr,
+		UserId:    user.ID.String(),
+		Email:     user.Email,
+		CreatedAt: user.CreatedAt.UTC().Format(time.RFC3339),
+	})
+	if err != nil {
+		return messaging.OutboxRecord{}, fmt.Errorf("marshal UserRegistered: %w", err)
+	}
+
+	headers := buildTracingHeaders(ctx)
+
+	return messaging.OutboxRecord{
+		EventID:      eventIDStr,
+		EventType:    "user.registered",
+		Topic:        "user.registered",
+		PartitionKey: user.ID.String(),
+		Payload:      payload,
+		Headers:      headers,
+		MaxAttempts:  10, // дефолт из схемы outbox; можно не указывать (COALESCE подставит 10)
+	}, nil
+}
+
+// buildTracingHeaders извлекает сквозные идентификаторы из контекста запроса
+// и кладёт их в headers outbox -> Kafka headers.
+func buildTracingHeaders(ctx context.Context) map[string]string {
+	headers := make(map[string]string)
+	if ctx == nil {
+		return headers
+	}
+	if reqID, ok := meta.RequestIDFromContext(ctx); ok && reqID != "" {
+		headers[meta.RequestID] = reqID
+	}
+	if traceID, ok := meta.TraceIDFromContext(ctx); ok && traceID != "" {
+		headers[meta.TraceID] = traceID
+	}
+	if spanID, ok := meta.SpanIDFromContext(ctx); ok && spanID != "" {
+		headers[meta.SpanID] = spanID
+	}
+	return headers
 }

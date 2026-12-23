@@ -193,6 +193,41 @@ services:
       - user-service-net
       - app-net
 
+  user-service-worker:
+    build:
+      context: ..
+      dockerfile: services/user-service/Dockerfile
+    container_name: lifebook-user-service-worker
+    env_file:
+      - ../.env
+    environment:
+      APP_ENV: ${APP_ENV}
+      LOG_LEVEL: ${LOG_LEVEL}
+      KAFKA_BROKERS: kafka:29092
+      USER_SERVICE_DB_DATABASE_URL: postgres://${USER_SERVICE_DB_USER}:${USER_SERVICE_DB_PASSWORD}@user-service-postgres:5432/${USER_SERVICE_DB_NAME}?sslmode=disable
+      OUTBOX_BATCH_SIZE: 10
+      OUTBOX_POLL_INTERVAL: 250ms
+      OUTBOX_RETRY_BASE_WAIT: 500ms
+      OUTBOX_RETRY_MAX_WAIT: 30s
+      OUTBOX_DEFAULT_MAX_TRY: 10
+      OUTBOX_CLEANER_INTERVAL: 1h
+      OUTBOX_CLEANER_RETENTION: 168h
+    command: ["./worker"]
+    depends_on:
+      user-service-migrate:
+        condition: service_completed_successfully
+      kafka:
+        condition: service_healthy
+    healthcheck:
+      test: ["CMD-SHELL", "wget -qO- http://localhost:${USER_SERVICE_WORKER_HTTP_PORT}/healthz || exit 1"]
+      interval: 5s
+      timeout: 3s
+      retries: 5
+      start_period: 10s
+    networks:
+      - user-service-net
+      - app-net
+
   # ================ Tag Service ===========================
   tag-service-postgres:
     image: postgres:18-alpine

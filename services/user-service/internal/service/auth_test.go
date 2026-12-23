@@ -48,7 +48,11 @@ func TestRegister_ValidationAndNormalization(t *testing.T) {
 		t.Run(tt.name, func(t *testing.T) {
 			regCalled := false
 			reg := &mockRegistrationStore{
-				registerFn: func(ctx context.Context, params repository.CreateRegistrationParams) (*model.RegistrationResult, error) {
+				registerFn: func(
+					ctx context.Context,
+					params repository.CreateRegistrationParams,
+					_ repository.OutboxRecordBuilder,
+				) (*model.RegistrationResult, error) {
 					regCalled = true
 					return nil, nil
 				},
@@ -71,12 +75,41 @@ func TestRegister_Success_HashesPasswordAndRefreshToken(t *testing.T) {
 	userID := uuid.New()
 
 	reg := &mockRegistrationStore{
-		registerFn: func(ctx context.Context, params repository.CreateRegistrationParams) (*model.RegistrationResult, error) {
+		// Сигнатура registerFn изменилась: добавился buildOutbox.
+		// Здесь проверяем, что сервис передал непустой buildOutbox (callback),
+		// и что сам callback собирает валидный OutboxRecord для user.registered.
+		registerFn: func(ctx context.Context, params repository.CreateRegistrationParams, buildOutbox repository.OutboxRecordBuilder) (*model.RegistrationResult, error) {
 			gotEmail = params.Email
 			gotPassHash = params.PasswordHash
 			gotTokenHash = params.TokenHash
+			// Проверяем, что сервис передал callback (не nil)
+			// Иначе outbox не запишется, и событие user.registered потеряется
+			if buildOutbox == nil {
+				t.Fatal("expected non-nil outbox record builder")
+			}
+			user := &model.User{ID: userID, Email: params.Email, Role: model.RoleUser, Status: model.StatusActive}
+			// Вызываем callback, как это сделал бы репозиторий внутри транзакции
+			rec, err := buildOutbox(user)
+			if err != nil {
+				t.Fatalf("buildOutbox failed: %v", err)
+			}
+			if rec.EventType != "user.registered" {
+				t.Errorf("outbox event_type: got %q, want %q", rec.EventType, "user.registered")
+			}
+			if rec.Topic != "user.registered" {
+				t.Errorf("outbox topic: got %q, want %q", rec.Topic, "user.registered")
+			}
+			if rec.PartitionKey != userID.String() {
+				t.Errorf("outbox partition_key: got %q, want %q", rec.PartitionKey, userID.String())
+			}
+			if rec.EventID == "" {
+				t.Error("outbox event_id must be non-empty")
+			}
+			if len(rec.Payload) == 0 {
+				t.Error("outbox payload must be non-empty (protobuf bytes)")
+			}
 			return &model.RegistrationResult{
-				User:    &model.User{ID: userID, Email: params.Email, Role: model.RoleUser, Status: model.StatusActive},
+				User:    user,
 				Token:   &model.RefreshToken{ID: uuid.New(), UserID: userID, TokenHash: params.TokenHash, ExpiresAt: params.TokenExpiresAt},
 				Profile: &model.Profile{ID: uuid.New(), UserID: userID},
 			}, nil
@@ -115,7 +148,11 @@ func TestRegister_Success_HashesPasswordAndRefreshToken(t *testing.T) {
 
 func TestRegister_UserAlreadyExists(t *testing.T) {
 	reg := &mockRegistrationStore{
-		registerFn: func(ctx context.Context, params repository.CreateRegistrationParams) (*model.RegistrationResult, error) {
+		registerFn: func(
+			ctx context.Context,
+			params repository.CreateRegistrationParams,
+			_ repository.OutboxRecordBuilder,
+		) (*model.RegistrationResult, error) {
 			return nil, repository.ErrUserAlreadyExists
 		},
 	}
