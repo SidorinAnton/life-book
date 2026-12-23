@@ -18,6 +18,7 @@ out/
 *.out
 coverage.html
 go.sum
+go.work.sum
 vendor/
 
 
