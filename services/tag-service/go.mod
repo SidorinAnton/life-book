@@ -3,7 +3,7 @@ module github.com/SidorinAnton/life-book/services/tag-service
 go 1.26.6
 
 require (
-	github.com/SidorinAnton/life-book/proto v0.0.0-20261223093637-f3151435b9a0
+	github.com/SidorinAnton/life-book/proto v0.0.0-20261229114933-3b804e16a91c
 	github.com/SidorinAnton/life-book/shared v0.0.0-20261223093637-f3151435b9a0
 	github.com/google/uuid v1.6.0
 	github.com/jackc/pgx/v5 v5.13.0
