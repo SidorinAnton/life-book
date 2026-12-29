@@ -37,6 +37,18 @@ func Int(key string, fallback int) (int, error) {
 	return n, nil
 }
 
+func Bool(key string, fallback bool) (bool, error) {
+	v := String(key, "")
+	if v == "" {
+		return fallback, nil
+	}
+	b, err := strconv.ParseBool(v)
+	if err != nil {
+		return false, fmt.Errorf("invalid bool env var %s: %w", key, err)
+	}
+	return b, nil
+}
+
 func Duration(key string, fallback time.Duration) time.Duration {
 	v := String(key, "")
 	if v == "" {
@@ -62,15 +74,3 @@ func PostgresDSN(prefix string) string {
 	sslmode := String(prefix+"_DB_SSLMODE", "disable")
 	return fmt.Sprintf("postgres://%s:%s@%s:%s/%s?sslmode=%s", user, pass, host, port, name, sslmode)
 }
-
-// func Bool(key string, fallback bool) (bool, error) {
-// 	v := String(key, "")
-// 	if v == "" {
-// 		return fallback, nil
-// 	}
-// 	b, err := strconv.ParseBool(v)
-// 	if err != nil {
-// 		return false, fmt.Errorf("invalid bool env var %s: %w", key, err)
-// 	}
-// 	return b, nil
-// }

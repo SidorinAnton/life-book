@@ -28,7 +28,7 @@ func WithTx[T any](ctx context.Context, pool *pgxpool.Pool, fn func(tx pgx.Tx) (
 
 		res, err = fn(tx)
 		if err != nil {
-			_ = tx.Rollback(ctx)
+			_ = tx.Rollback(context.WithoutCancel(ctx))
 			return err
 		}
 
