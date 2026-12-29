@@ -12,7 +12,7 @@ help: ## Показать доступные команды
 	@grep -E '^[a-zA-Z0-9_-]+:.*?## .*$$' $(MAKEFILE_LIST) | awk 'BEGIN {FS = ":.*?## "}; {printf "  %-16s %s\n", $$1, $$2}'
 
 env: ## Создать .env из .env.example, если его ещё нет
-	@if [ ! -f $(ENV_FILE) ]; then cp .env.example $(ENV_FILE) && echo "Создан $(ENV_FILE)"; else echo "$(ENV_FILE) уже существует"; fi
+	@if [ ! -f $(ENV_FILE) ]; then cp env.example $(ENV_FILE) && echo "Создан $(ENV_FILE)"; else echo "$(ENV_FILE) уже существует"; fi
 
 kafka-render-topics:
 	@jq -r \
@@ -80,8 +80,9 @@ build: ## Собрать все сервисы в ./bin
 	@mkdir -p $(BIN_DIR)
 	go build -o $(BIN_DIR)/gateway ./services/gateway/cmd/api/v1
 	go build -o $(BIN_DIR)/user-service ./services/user-service/cmd/api/v1
+	go build -o $(BIN_DIR)/user-worker ./services/user-service/cmd/worker
 	go build -o $(BIN_DIR)/tag-service ./services/tag-service/cmd/api/v1
-
+	go build -o $(BIN_DIR)/tag-worker ./services/tag-service/cmd/worker
 
 proto: ## Сгенерировать Go-код из .proto контрактов
 	PATH="$(GOBIN):$$PATH" protoc \
@@ -89,6 +90,7 @@ proto: ## Сгенерировать Go-код из .proto контрактов
 		--go_out=$(PROTO_DIR) --go_opt=paths=source_relative \
 		--go-grpc_out=$(PROTO_DIR) --go-grpc_opt=paths=source_relative \
 		$(PROTO_DIR)/events/user/v1/user_registered.proto \
+		$(PROTO_DIR)/events/tag/v1/tag_deleted.proto \
 		$(PROTO_DIR)/user/v1/auth.proto \
 		$(PROTO_DIR)/user/v1/profile.proto \
 		$(PROTO_DIR)/user/v1/settings.proto \
@@ -111,7 +113,7 @@ test-all: ## Запустить тесты во всех модулях
 		services/user-service \
 		services/tag-service \
 	; do \
-		echo "=== Тестирование $$dir ==="; \
+		echo "============== Тестирование $$dir =============="; \
 		(cd "$$dir" && go test -v -race ./...) || exit 1; \
 	done
 
