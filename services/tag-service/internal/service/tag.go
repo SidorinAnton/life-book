@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"regexp"
 	"strings"
+	"time"
 	"unicode"
 
 	"github.com/SidorinAnton/life-book/services/tag-service/internal/model"
@@ -42,7 +43,6 @@ type TagStore interface {
 	ListByUserID(ctx context.Context, userID uuid.UUID) ([]*model.Tag, error)
 	UpdateByID(ctx context.Context, userID, tagID uuid.UUID, params repository.UpdateTagParams) (*model.Tag, error)
 	DeleteByID(ctx context.Context, userID, tagID uuid.UUID) error
-	SeedMany(ctx context.Context, items []repository.CreateTagParams) ([]*model.Tag, error)
 }
 
 type CreateTagParams struct {
@@ -70,10 +70,11 @@ type ListTagsFilter struct {
 
 type TagService struct {
 	tags TagStore
+	uow  db.Transactor[repository.TagTxScope]
 }
 
-func NewTagService(tags TagStore) *TagService {
-	return &TagService{tags: tags}
+func NewTagService(tags TagStore, uow db.Transactor[repository.TagTxScope]) *TagService {
+	return &TagService{tags: tags, uow: uow}
 }
 
 func (s *TagService) CreateTag(ctx context.Context, params CreateTagParams) (*model.Tag, error) {
@@ -246,13 +247,63 @@ func (s *TagService) DeleteTag(ctx context.Context, tagID uuid.UUID) error {
 	return nil
 }
 
-// SeedSystemTags идемпотентно засевает базовые сферы жизни для нового пользователя
-// (вызывается из Kafka-консьюмера события user.registered)
-func (s *TagService) SeedSystemTags(ctx context.Context, userID uuid.UUID) ([]*model.Tag, error) {
+// SeedSystemTagsForEvent идемпотентно (через transactional inbox) засевает базовые сферы жизни
+// для нового пользователя при получении события user.registered.
+//
+// Вся атомарность (Claim -> SeedMany -> MarkProcessed) живёт внутри s.uow.Do:
+//   - если событие уже обрабатывалось (дубль), claimed == false -> ничего не делаем, возвращаем nil;
+//   - если SeedMany вернёт ошибку -> транзакция откатывается целиком (и запись из inbox тоже пропадёт);
+//   - если всё ок -> коммитятся и теги, и статус 'processed' в consumer_inbox.
+//
+// Возвращает true, если событие реально обработано, и false, если это был дубль.
+func (s *TagService) SeedSystemTagsForEvent(
+	ctx context.Context,
+	consumerGroup string,
+	eventID string,
+	eventType string,
+	userID uuid.UUID,
+) (bool, error) {
 	if userID == uuid.Nil {
-		return nil, fmt.Errorf("%w: invalid user_id", shaerrors.ErrInvalidInput)
+		return false, fmt.Errorf("%w: invalid user_id", shaerrors.ErrInvalidInput)
+	}
+	if strings.TrimSpace(consumerGroup) == "" {
+		return false, fmt.Errorf("%w: consumer_group is required", shaerrors.ErrInvalidInput)
+	}
+	if strings.TrimSpace(eventID) == "" {
+		return false, fmt.Errorf("%w: event_id is required", shaerrors.ErrInvalidInput)
 	}
 
+	items := buildSystemTagSeedItems(userID)
+	processed := false
+
+	err := s.uow.Do(ctx, func(ctx context.Context, scope repository.TagTxScope) error {
+		claimed, err := scope.Inbox().ClaimTx(ctx, consumerGroup, eventID, eventType)
+		if err != nil {
+			return fmt.Errorf("inbox claim: %w", err)
+		}
+		if !claimed {
+			// Дубль — выходим без ошибки, транзакция закроется без изменений.
+			return nil
+		}
+
+		if _, err := scope.Tags().SeedMany(ctx, items); err != nil {
+			return fmt.Errorf("seed system tags: %w", err)
+		}
+
+		if err := scope.Inbox().MarkProcessedTx(ctx, consumerGroup, eventID, time.Now().UTC()); err != nil {
+			return fmt.Errorf("inbox mark processed: %w", err)
+		}
+
+		processed = true
+		return nil
+	})
+	if err != nil {
+		return false, err
+	}
+	return processed, nil
+}
+
+func buildSystemTagSeedItems(userID uuid.UUID) []repository.CreateTagParams {
 	type seedSpec struct {
 		name      string
 		slug      model.SystemTagSlug
@@ -260,7 +311,6 @@ func (s *TagService) SeedSystemTags(ctx context.Context, userID uuid.UUID) ([]*m
 		icon      string
 		sortOrder int32
 	}
-
 	specs := []seedSpec{
 		{name: "Здоровье", slug: model.SystemTagHealth, color: "#ef5350", icon: "heart", sortOrder: 10},
 		{name: "Развитие", slug: model.SystemTagDevelopment, color: "#42a5f5", icon: "book-open", sortOrder: 20},
@@ -287,12 +337,7 @@ func (s *TagService) SeedSystemTags(ctx context.Context, userID uuid.UUID) ([]*m
 			SortOrder: sp.sortOrder,
 		})
 	}
-
-	seeded, err := s.tags.SeedMany(ctx, items)
-	if err != nil {
-		return nil, fmt.Errorf("seed system tags: %w", err)
-	}
-	return seeded, nil
+	return items
 }
 
 // Делаем запрос GetByID с userID и parentID. Ожидаем, что для этого юзера найдется такой родительский тег

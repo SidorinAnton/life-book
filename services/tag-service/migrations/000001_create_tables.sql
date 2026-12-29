@@ -32,6 +32,20 @@ CREATE TABLE IF NOT EXISTS entity_tags (
     CONSTRAINT chk_entity_tags_entity_type_not_blank CHECK (btrim(entity_type) <> '')
 );
 
+CREATE TABLE IF NOT EXISTS consumer_inbox (
+    consumer_group TEXT NOT NULL,
+    event_id       TEXT NOT NULL,
+    event_type     TEXT NOT NULL,
+    status         TEXT NOT NULL DEFAULT 'processing',
+    processed_at   TIMESTAMPTZ,
+    created_at     TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+
+    PRIMARY KEY (consumer_group, event_id),
+    CONSTRAINT chk_consumer_inbox_status CHECK (status IN ('processing', 'processed', 'failed')),
+    CONSTRAINT chk_consumer_inbox_group_not_blank CHECK (btrim(consumer_group) <> ''),
+    CONSTRAINT chk_consumer_inbox_event_id_not_blank CHECK (btrim(event_id) <> '')
+);
+
 CREATE INDEX IF NOT EXISTS idx_tags_user_order
     ON tags (user_id, sort_order, name);
 
@@ -44,11 +58,22 @@ CREATE INDEX IF NOT EXISTS idx_entity_tags_user_entity_type
 CREATE INDEX IF NOT EXISTS idx_entity_tags_entity
     ON entity_tags (entity_type, entity_id);
 
+-- Для cleaner: удаляем processed старше 7 дней
+CREATE INDEX IF NOT EXISTS idx_consumer_inbox_processed_at
+    ON consumer_inbox (processed_at)
+    WHERE status = 'processed' AND processed_at IS NOT NULL;
+-- Для диагностики: посмотреть всё по группе
+CREATE INDEX IF NOT EXISTS idx_consumer_inbox_group_status
+    ON consumer_inbox (consumer_group, status);
+
 -- +goose Down
+DROP INDEX IF EXISTS idx_consumer_inbox_group_status;
+DROP INDEX IF EXISTS idx_consumer_inbox_processed_at;
 DROP INDEX IF EXISTS idx_entity_tags_entity;
 DROP INDEX IF EXISTS idx_entity_tags_user_entity_type;
 DROP INDEX IF EXISTS idx_tags_user_parent;
 DROP INDEX IF EXISTS idx_tags_user_order;
 
+DROP TABLE IF EXISTS consumer_inbox;
 DROP TABLE IF EXISTS entity_tags;
 DROP TABLE IF EXISTS tags;

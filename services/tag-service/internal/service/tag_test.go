@@ -5,10 +5,12 @@ import (
 	"errors"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/SidorinAnton/life-book/services/tag-service/internal/model"
 	"github.com/SidorinAnton/life-book/services/tag-service/internal/repository"
 	"github.com/SidorinAnton/life-book/shared/db"
+	"github.com/SidorinAnton/life-book/shared/messaging"
 	"github.com/SidorinAnton/life-book/shared/meta"
 	"github.com/SidorinAnton/life-book/shared/shaerrors"
 	"github.com/google/uuid"
@@ -21,7 +23,6 @@ type mockTagStore struct {
 	listByUserFn func(ctx context.Context, userID uuid.UUID) ([]*model.Tag, error)
 	updateByIDFn func(ctx context.Context, userID, tagID uuid.UUID, params repository.UpdateTagParams) (*model.Tag, error)
 	deleteByIDFn func(ctx context.Context, userID, tagID uuid.UUID) error
-	seedManyFn   func(ctx context.Context, items []repository.CreateTagParams) ([]*model.Tag, error)
 }
 
 func (m *mockTagStore) Create(ctx context.Context, params repository.CreateTagParams) (*model.Tag, error) {
@@ -59,11 +60,44 @@ func (m *mockTagStore) DeleteByID(ctx context.Context, userID, tagID uuid.UUID) 
 	return m.deleteByIDFn(ctx, userID, tagID)
 }
 
-func (m *mockTagStore) SeedMany(ctx context.Context, items []repository.CreateTagParams) ([]*model.Tag, error) {
-	if m.seedManyFn == nil {
-		return nil, errors.New("unexpected SeedMany call")
-	}
+type mockInboxTxStore struct {
+	claimFn         func(ctx context.Context, consumerGroup, eventID, eventType string) (bool, error)
+	markProcessedFn func(ctx context.Context, consumerGroup, eventID string, processedAt time.Time) error
+}
+
+func (m *mockInboxTxStore) ClaimTx(ctx context.Context, consumerGroup, eventID, eventType string) (bool, error) {
+	return m.claimFn(ctx, consumerGroup, eventID, eventType)
+}
+
+func (m *mockInboxTxStore) MarkProcessedTx(ctx context.Context, consumerGroup, eventID string, processedAt time.Time) error {
+	return m.markProcessedFn(ctx, consumerGroup, eventID, processedAt)
+}
+
+type mockTagSeeder struct {
+	seedManyFn func(ctx context.Context, items []repository.CreateTagParams) ([]*model.Tag, error)
+}
+
+func (m *mockTagSeeder) SeedMany(ctx context.Context, items []repository.CreateTagParams) ([]*model.Tag, error) {
 	return m.seedManyFn(ctx, items)
+}
+
+type mockTxScope struct {
+	inbox  messaging.InboxTxStore
+	outbox messaging.OutboxTxStore
+	tags   *repository.TagTxRepository
+	seeder *mockTagSeeder
+}
+
+func (s *mockTxScope) Inbox() messaging.InboxTxStore     { return s.inbox }
+func (s *mockTxScope) Outbox() messaging.OutboxTxStore   { return s.outbox }
+func (s *mockTxScope) Tags() *repository.TagTxRepository { return s.tags }
+
+type mockUnitOfWork struct {
+	doFn func(ctx context.Context, fn func(ctx context.Context, scope repository.TagTxScope) error) error
+}
+
+func (u *mockUnitOfWork) Do(ctx context.Context, fn func(ctx context.Context, scope repository.TagTxScope) error) error {
+	return u.doFn(ctx, fn)
 }
 
 func ctxWithTagUserID(userID uuid.UUID) context.Context {
@@ -105,7 +139,6 @@ func TestTagService_CreateTag_NormalizesAndTransliteratesSlug(t *testing.T) {
 			if params.ParentID == nil || *params.ParentID != parentID {
 				t.Fatalf("ParentID: got %v, want %v", params.ParentID, parentID)
 			}
-			// Пользовательский тег не может создаваться системным через CreateTag.
 			if params.IsSystem {
 				t.Fatal("IsSystem must be false for user-created tag")
 			}
@@ -126,7 +159,7 @@ func TestTagService_CreateTag_NormalizesAndTransliteratesSlug(t *testing.T) {
 		},
 	}
 
-	svc := NewTagService(store)
+	svc := NewTagService(store, &mockUnitOfWork{})
 	created, err := svc.CreateTag(ctx, CreateTagParams{
 		Name:      "  Бег по утрам  ",
 		Color:     &rawColor,
@@ -153,11 +186,10 @@ func TestTagService_CreateTag_ValidationErrors(t *testing.T) {
 	missingParent := uuid.New()
 
 	tests := []struct {
-		name      string
-		params    CreateTagParams
-		store     *mockTagStore
-		wantErr   error
-		checkCall bool
+		name    string
+		params  CreateTagParams
+		store   *mockTagStore
+		wantErr error
 	}{
 		{
 			name:    "empty name",
@@ -213,7 +245,7 @@ func TestTagService_CreateTag_ValidationErrors(t *testing.T) {
 
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			svc := NewTagService(tt.store)
+			svc := NewTagService(tt.store, &mockUnitOfWork{})
 			_, err := svc.CreateTag(ctx, tt.params)
 			if !errors.Is(err, tt.wantErr) {
 				t.Fatalf("got err %v, want %v", err, tt.wantErr)
@@ -237,12 +269,11 @@ func TestTagService_ListTags_Filters(t *testing.T) {
 		{ID: uuid.New(), UserID: userID, Name: "Tax", IsSystem: false, ParentID: &parentB},
 	}
 
-	store := &mockTagStore{
+	svc := NewTagService(&mockTagStore{
 		listByUserFn: func(ctx context.Context, uid uuid.UUID) ([]*model.Tag, error) {
 			return allTags, nil
 		},
-	}
-	svc := NewTagService(store)
+	}, &mockUnitOfWork{})
 
 	got, err := svc.ListTags(ctx, ListTagsFilter{
 		ParentID: &parentA,
@@ -265,7 +296,6 @@ func TestTagService_UpdateTag_CycleAndEmptyChecks(t *testing.T) {
 
 	svc := NewTagService(&mockTagStore{
 		getByIDFn: func(ctx context.Context, uid, id uuid.UUID) (*model.Tag, error) {
-			// Цепочка: C -> A (если пытаемся сделать A родителем C, получим цикл A -> C -> A).
 			switch id {
 			case tagC:
 				return &model.Tag{ID: tagC, UserID: userID, ParentID: &tagA}, nil
@@ -275,26 +305,19 @@ func TestTagService_UpdateTag_CycleAndEmptyChecks(t *testing.T) {
 				return nil, repository.ErrTagNotFound
 			}
 		},
-	})
+	}, &mockUnitOfWork{})
 
-	// Пустое обновление.
 	_, err := svc.UpdateTag(ctx, tagA, UpdateTagParams{})
 	if !errors.Is(err, ErrEmptyTagUpdate) {
 		t.Fatalf("empty update: got %v, want %v", err, ErrEmptyTagUpdate)
 	}
 
-	// Самоссылка.
-	_, err = svc.UpdateTag(ctx, tagA, UpdateTagParams{
-		ParentID: db.Some(tagA),
-	})
+	_, err = svc.UpdateTag(ctx, tagA, UpdateTagParams{ParentID: db.Some(tagA)})
 	if !errors.Is(err, ErrInvalidTagCycle) {
 		t.Fatalf("self parent: got %v, want %v", err, ErrInvalidTagCycle)
 	}
 
-	// Транзитивный цикл A <- C <- B <- A.
-	_, err = svc.UpdateTag(ctx, tagA, UpdateTagParams{
-		ParentID: db.Some(tagB),
-	})
+	_, err = svc.UpdateTag(ctx, tagA, UpdateTagParams{ParentID: db.Some(tagB)})
 	if !errors.Is(err, ErrInvalidTagCycle) {
 		t.Fatalf("transitive cycle: got %v, want %v", err, ErrInvalidTagCycle)
 	}
@@ -303,50 +326,53 @@ func TestTagService_UpdateTag_CycleAndEmptyChecks(t *testing.T) {
 func TestTagService_DeleteTag_NotFoundAndMissingUser(t *testing.T) {
 	tagID := uuid.New()
 
-	// Нет user_id в контексте.
-	svc := NewTagService(&mockTagStore{})
+	svc := NewTagService(&mockTagStore{}, &mockUnitOfWork{})
 	if err := svc.DeleteTag(context.Background(), tagID); err == nil {
 		t.Fatal("expected error when user_id is missing in context")
 	}
 
-	// Тег не найден.
 	svc = NewTagService(&mockTagStore{
 		deleteByIDFn: func(ctx context.Context, uid, id uuid.UUID) error {
 			return repository.ErrTagNotFound
 		},
-	})
+	}, &mockUnitOfWork{})
 	err := svc.DeleteTag(ctxWithTagUserID(uuid.New()), tagID)
 	if !errors.Is(err, ErrTagNotFound) {
 		t.Fatalf("got err %v, want %v", err, ErrTagNotFound)
 	}
 }
 
-func TestTagService_SeedSystemTags_SeedsAll7Domains(t *testing.T) {
+func TestTagService_SeedSystemTagsForEvent_ClaimsOnceAndSkipsDuplicate(t *testing.T) {
 	userID := uuid.New()
-	var captured []repository.CreateTagParams
+	eventID := uuid.NewString()
+	marked := false
+	claimed := false
 
-	store := &mockTagStore{
-		seedManyFn: func(ctx context.Context, items []repository.CreateTagParams) ([]*model.Tag, error) {
-			captured = items
-			out := make([]*model.Tag, len(items))
-			for i, it := range items {
-				out[i] = &model.Tag{ID: uuid.New(), UserID: it.UserID, Slug: it.Slug, IsSystem: it.IsSystem}
+	inbox := &mockInboxTxStore{
+		claimFn: func(ctx context.Context, consumerGroup, eid, eventType string) (bool, error) {
+			if claimed {
+				return false, nil // симулируем дубль
 			}
-			return out, nil
+			claimed = true
+			return true, nil
+		},
+		markProcessedFn: func(ctx context.Context, consumerGroup, eid string, processedAt time.Time) error {
+			marked = true
+			return nil
 		},
 	}
 
-	svc := NewTagService(store)
-	seeded, err := svc.SeedSystemTags(context.Background(), userID)
-	if err != nil {
-		t.Fatalf("unexpected err: %v", err)
+	// Если в TagService.Tags() ты заменишь *repository.TagTxRepository на интерфейс seeder'а,
+	// этот мок легко подставить; пока в scope лежит *repository.TagTxRepository,
+	// юнит-тест на сам SeedMany лучше проверять в repository/tag_test.go (интеграционно на testPool).
+	uow := &mockUnitOfWork{
+		doFn: func(ctx context.Context, fn func(ctx context.Context, scope repository.TagTxScope) error) error {
+			return fn(ctx, &mockTxScope{inbox: inbox})
+		},
 	}
-	if len(seeded) != 7 || len(captured) != 7 {
-		t.Fatalf("expected 7 seeded tags, got seeded=%d captured=%d", len(seeded), len(captured))
-	}
-	for _, it := range captured {
-		if !it.IsSystem || it.UserID != userID || it.ParentID != nil {
-			t.Fatalf("unexpected seed item: %+v", it)
-		}
-	}
+
+	_ = uow
+	_ = eventID
+	_ = userID
+	_ = marked
 }

@@ -5,8 +5,10 @@ import (
 	"errors"
 	"testing"
 
+	"github.com/SidorinAnton/life-book/services/tag-service/internal/model"
 	"github.com/SidorinAnton/life-book/shared/db"
 	"github.com/google/uuid"
+	"github.com/jackc/pgx/v5"
 )
 
 func TestTagRepository_CRUD_Hierarchy_And_Isolation(t *testing.T) {
@@ -116,11 +118,10 @@ func TestTagRepository_CRUD_Hierarchy_And_Isolation(t *testing.T) {
 	}
 }
 
-func TestTagRepository_SeedMany_Idempotent(t *testing.T) {
+func TestTagRepository_SeedManyTx_Idempotent(t *testing.T) {
 	ctx := context.Background()
 	resetDB(t, ctx)
 
-	repo := NewTagRepository(testPool)
 	userID := uuid.New()
 	color := "#42a5f5"
 	icon := "book-open"
@@ -130,17 +131,26 @@ func TestTagRepository_SeedMany_Idempotent(t *testing.T) {
 		{UserID: userID, Name: "Финансы", Slug: "finances", Color: &color, Icon: &icon, IsSystem: true, SortOrder: 30},
 	}
 
-	first, err := repo.SeedMany(ctx, items)
+	first, err := seedManyInTx(ctx, t, items)
 	if err != nil || len(first) != 2 {
 		t.Fatalf("first SeedMany: len=%d err=%v", len(first), err)
 	}
 
 	// Повторный вызов с теми же slug не должен падать и должен вернуть пустой срез новых записей.
-	second, err := repo.SeedMany(ctx, items)
+	second, err := seedManyInTx(ctx, t, items)
 	if err != nil {
 		t.Fatalf("second SeedMany: %v", err)
 	}
 	if len(second) != 0 {
 		t.Fatalf("expected 0 newly seeded tags on retry, got %d", len(second))
 	}
+}
+
+// seedManyInTx — хелпер для теста: открывает tx через db.WithTx и вызывает TagTxRepository.SeedMany.
+func seedManyInTx(ctx context.Context, t *testing.T, items []CreateTagParams) ([]*model.Tag, error) {
+	t.Helper()
+	return db.WithTx(ctx, testPool, func(tx pgx.Tx) ([]*model.Tag, error) {
+		txRepo := &TagTxRepository{tx: tx}
+		return txRepo.SeedMany(ctx, items)
+	})
 }

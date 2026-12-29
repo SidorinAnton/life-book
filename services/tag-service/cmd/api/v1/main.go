@@ -44,10 +44,11 @@ func main() {
 
 	// 2. Репозитории
 	tagRepo := repository.NewTagRepository(pool)
+	tagUow := repository.NewUnitOfWork(pool)
 	entityTagRepo := repository.NewEntityTagRepository(pool)
 
 	// 3. Сервисы
-	tagSvc := service.NewTagService(tagRepo)
+	tagSvc := service.NewTagService(tagRepo, tagUow)
 	entityTagSvc := service.NewEntityTagService(entityTagRepo, tagRepo)
 
 	// 4. gRPC-сервер с перехватчиками

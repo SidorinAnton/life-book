@@ -74,6 +74,8 @@ func scanTag(row pgx.Row) (*model.Tag, error) {
 	return &t, nil
 }
 
+// ====================== TagRepository ======================
+
 type TagRepository struct {
 	pool *pgxpool.Pool
 }
@@ -195,11 +197,7 @@ func (r *TagRepository) UpdateByID(ctx context.Context, userID, tagID uuid.UUID,
 }
 
 func (r *TagRepository) DeleteByID(ctx context.Context, userID, tagID uuid.UUID) error {
-	const query = `
-		DELETE FROM tags
-		WHERE user_id = $1 AND id = $2
-	`
-
+	const query = `DELETE FROM tags WHERE user_id = $1 AND id = $2`
 	cmdTag, err := r.pool.Exec(ctx, query, userID, tagID)
 	if err != nil {
 		return fmt.Errorf("delete tag by id: %w", err)
@@ -210,19 +208,23 @@ func (r *TagRepository) DeleteByID(ctx context.Context, userID, tagID uuid.UUID)
 	return nil
 }
 
-func (r *TagRepository) SeedMany(ctx context.Context, items []CreateTagParams) ([]*model.Tag, error) {
+// ====================== TagTxRepository ======================
+
+// TagTxRepository выполняет операции над tags строго внутри одной pgx.Tx.
+// В реальных проектах для сложных многотабличных транзакций часто делают общий
+// хелпер-исполнитель запросов (queryRunner), но явный TagTxRepository проще читать и тестировать.
+type TagTxRepository struct {
+	tx pgx.Tx
+}
+
+// SeedMany идемпотентно засевает системные теги внутри переданной транзакции.
+func (r *TagTxRepository) SeedMany(ctx context.Context, items []CreateTagParams) ([]*model.Tag, error) {
 	if len(items) == 0 {
 		return nil, nil
 	}
-
-	tx, err := r.pool.Begin(ctx)
-	if err != nil {
-		return nil, fmt.Errorf("begin seed tags tx: %w", err)
+	if r.tx == nil {
+		return nil, errors.New("seed tags: tx is required")
 	}
-	defer func() {
-		_ = tx.Rollback(ctx)
-	}()
-
 	const query = `
 		INSERT INTO tags (user_id, name, slug, color, icon, parent_id, is_system, sort_order)
 		VALUES ($1, $2, $3, $4, $5, $6, $7, $8)
@@ -231,7 +233,7 @@ func (r *TagRepository) SeedMany(ctx context.Context, items []CreateTagParams) (
 
 	seeded := make([]*model.Tag, 0, len(items))
 	for _, item := range items {
-		row := tx.QueryRow(
+		row := r.tx.QueryRow(
 			ctx,
 			query,
 			item.UserID,
@@ -251,10 +253,6 @@ func (r *TagRepository) SeedMany(ctx context.Context, items []CreateTagParams) (
 			return nil, fmt.Errorf("seed tag %q: %w", item.Slug, err)
 		}
 		seeded = append(seeded, tag)
-	}
-
-	if err := tx.Commit(ctx); err != nil {
-		return nil, fmt.Errorf("commit seed tags tx: %w", err)
 	}
 	return seeded, nil
 }
