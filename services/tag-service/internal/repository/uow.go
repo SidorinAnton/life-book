@@ -1,17 +1,24 @@
 package repository
 
 import (
+	"context"
+
+	"github.com/SidorinAnton/life-book/services/tag-service/internal/model"
 	"github.com/SidorinAnton/life-book/shared/db"
 	"github.com/SidorinAnton/life-book/shared/messaging"
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgxpool"
 )
 
+type TagSeederTxStore interface {
+	SeedMany(ctx context.Context, items []CreateTagParams) ([]*model.Tag, error)
+}
+
 // TxScope описывает набор репозиториев tag-service, привязанных к одной транзакции.
 // Сервис зависит от этого интерфейса (или его подмножества), а не от pgx.Tx.
 type TagTxScope interface {
-	Tags() *TagTxRepository
 	Inbox() messaging.InboxTxStore
+	Tags() TagSeederTxStore
 }
 
 type tagTxScope struct {
@@ -22,7 +29,7 @@ func (s *tagTxScope) Inbox() messaging.InboxTxStore {
 	return messaging.NewInboxTxRepository(s.tx)
 }
 
-func (s *tagTxScope) Tags() *TagTxRepository {
+func (s *tagTxScope) Tags() TagSeederTxStore {
 	return &TagTxRepository{tx: s.tx}
 }
 

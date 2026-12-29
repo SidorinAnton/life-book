@@ -84,13 +84,12 @@ func (m *mockTagSeeder) SeedMany(ctx context.Context, items []repository.CreateT
 type mockTxScope struct {
 	inbox  messaging.InboxTxStore
 	outbox messaging.OutboxTxStore
-	tags   *repository.TagTxRepository
-	seeder *mockTagSeeder
+	tags   repository.TagSeederTxStore
 }
 
 func (s *mockTxScope) Inbox() messaging.InboxTxStore     { return s.inbox }
 func (s *mockTxScope) Outbox() messaging.OutboxTxStore   { return s.outbox }
-func (s *mockTxScope) Tags() *repository.TagTxRepository { return s.tags }
+func (s *mockTxScope) Tags() repository.TagSeederTxStore { return s.tags }
 
 type mockUnitOfWork struct {
 	doFn func(ctx context.Context, fn func(ctx context.Context, scope repository.TagTxScope) error) error
@@ -343,36 +342,65 @@ func TestTagService_DeleteTag_NotFoundAndMissingUser(t *testing.T) {
 }
 
 func TestTagService_SeedSystemTagsForEvent_ClaimsOnceAndSkipsDuplicate(t *testing.T) {
+	ctx := context.Background()
 	userID := uuid.New()
 	eventID := uuid.NewString()
-	marked := false
-	claimed := false
+	const consumerGroup = "tag-service.user-registered"
+
+	claimed := make(map[string]bool)
+	var marked []string
+	var seedCalls int
 
 	inbox := &mockInboxTxStore{
-		claimFn: func(ctx context.Context, consumerGroup, eid, eventType string) (bool, error) {
-			if claimed {
-				return false, nil // симулируем дубль
+		claimFn: func(ctx context.Context, group, eid, eventType string) (bool, error) {
+			if group != consumerGroup {
+				t.Fatalf("consumerGroup: got %q, want %q", group, consumerGroup)
 			}
-			claimed = true
+			key := group + ":" + eid
+			if claimed[key] {
+				return false, nil // симулируем дубликат события
+			}
+			claimed[key] = true
 			return true, nil
 		},
-		markProcessedFn: func(ctx context.Context, consumerGroup, eid string, processedAt time.Time) error {
-			marked = true
+		markProcessedFn: func(ctx context.Context, group, eid string, processedAt time.Time) error {
+			marked = append(marked, group+":"+eid)
 			return nil
 		},
 	}
 
-	// Если в TagService.Tags() ты заменишь *repository.TagTxRepository на интерфейс seeder'а,
-	// этот мок легко подставить; пока в scope лежит *repository.TagTxRepository,
-	// юнит-тест на сам SeedMany лучше проверять в repository/tag_test.go (интеграционно на testPool).
-	uow := &mockUnitOfWork{
-		doFn: func(ctx context.Context, fn func(ctx context.Context, scope repository.TagTxScope) error) error {
-			return fn(ctx, &mockTxScope{inbox: inbox})
+	seeder := &mockTagSeeder{
+		seedManyFn: func(ctx context.Context, items []repository.CreateTagParams) ([]*model.Tag, error) {
+			seedCalls++
+			if len(items) == 0 {
+				t.Fatal("expected non-empty system tags")
+			}
+			return []*model.Tag{{ID: uuid.New()}}, nil
 		},
 	}
 
-	_ = uow
-	_ = eventID
-	_ = userID
-	_ = marked
+	uow := &mockUnitOfWork{
+		doFn: func(ctx context.Context, fn func(ctx context.Context, scope repository.TagTxScope) error) error {
+			return fn(ctx, &mockTxScope{
+				inbox: inbox,
+				tags:  seeder,
+			})
+		},
+	}
+
+	svc := NewTagService(&mockTagStore{}, uow)
+
+	if _, err := svc.SeedSystemTagsForEvent(ctx, consumerGroup, eventID, "user.registered", userID); err != nil {
+		t.Fatalf("first call: %v", err)
+	}
+	if _, err := svc.SeedSystemTagsForEvent(ctx, consumerGroup, eventID, "user.registered", userID); err != nil {
+		t.Fatalf("duplicate call: %v", err)
+	}
+
+	if seedCalls != 1 {
+		t.Fatalf("SeedMany calls: got %d, want 1", seedCalls)
+	}
+	if len(marked) != 1 || marked[0] != consumerGroup+":"+eventID {
+		t.Fatalf("unexpected marked events: %+v", marked)
+	}
 }

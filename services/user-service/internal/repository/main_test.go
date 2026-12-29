@@ -47,7 +47,16 @@ func runRepositoryTests(m *testing.M) int {
 func resetDB(t *testing.T, ctx context.Context) {
 	t.Helper()
 	// CASCADE очистит и зависимые таблицы (например, refresh_tokens при ON DELETE CASCADE).
-	if _, err := testPool.Exec(ctx, "TRUNCATE TABLE users, refresh_tokens, outbox RESTART IDENTITY CASCADE"); err != nil {
+	query := `
+		TRUNCATE TABLE 
+			outbox, 
+			settings, 
+			profiles, 
+			refresh_tokens, 
+			users
+		RESTART IDENTITY CASCADE
+	`
+	if _, err := testPool.Exec(ctx, query); err != nil {
 		t.Fatalf("truncate tables: %v", err)
 	}
 }
