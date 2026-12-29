@@ -48,7 +48,7 @@ services:
     environment:
       APP_ENV: ${APP_ENV}
       LOG_LEVEL: ${LOG_LEVEL}
-      KAFKA_BROKERS: kafka:29092
+      KAFKA_BROKERS: ${KAFKA_BOOTSTRAP_SERVERS:-kafka:29092}
       TAG_SERVICE_HTTP_PORT: ${TAG_SERVICE_HTTP_PORT}
       TAG_SERVICE_DB_DATABASE_URL: postgres://${TAG_SERVICE_DB_USER}:${TAG_SERVICE_DB_PASSWORD}@tag-service-postgres:5432/${TAG_SERVICE_DB_NAME}?sslmode=disable
     depends_on:
@@ -69,12 +69,13 @@ services:
     environment:
       APP_ENV: ${APP_ENV}
       LOG_LEVEL: ${LOG_LEVEL}
-      TAG_SERVICE_WORKER_HTTP_PORT: "9101"
-      KAFKA_BROKERS: kafka:29092
+      TAG_SERVICE_WORKER_HTTP_PORT: "9201"
+      KAFKA_BROKERS: ${KAFKA_BOOTSTRAP_SERVERS:-kafka:29092}
+      KAFKA_DEBUG_ENABLED: ${KAFKA_DEBUG_ENABLED:-false}
       TAG_SERVICE_DB_DATABASE_URL: postgres://${TAG_SERVICE_DB_USER}:${TAG_SERVICE_DB_PASSWORD}@tag-service-postgres:5432/${TAG_SERVICE_DB_NAME}?sslmode=disable
-      OUTBOX_BATCH_SIZE: "10"
-      OUTBOX_POLL_INTERVAL: 250ms
-      OUTBOX_LEASE_TTL: 30s
+      OUTBOX_BATCH_SIZE: ${OUTBOX_BATCH_SIZE:-10}
+      OUTBOX_POLL_INTERVAL: ${OUTBOX_POLL_INTERVAL:-250ms}
+      OUTBOX_LEASE_TTL: ${OUTBOX_LEASE_TTL:-30s}
     command: ["./worker", "relay"]
     depends_on:
       tag-service-migrate:
@@ -94,10 +95,10 @@ services:
     environment:
       APP_ENV: ${APP_ENV}
       LOG_LEVEL: ${LOG_LEVEL}
-      TAG_SERVICE_WORKER_HTTP_PORT: "9104"
+      TAG_SERVICE_WORKER_HTTP_PORT: "9202"
       TAG_SERVICE_DB_DATABASE_URL: postgres://${TAG_SERVICE_DB_USER}:${TAG_SERVICE_DB_PASSWORD}@tag-service-postgres:5432/${TAG_SERVICE_DB_NAME}?sslmode=disable
-      CLEANER_INTERVAL: 1h
-      CLEANER_RETENTION: 168h
+      CLEANER_INTERVAL: ${CLEANER_INTERVAL:-1h}
+      CLEANER_RETENTION: ${CLEANER_RETENTION:-168h}
     command: ["./worker", "cleaner", "--target=outbox"]
     depends_on:
       tag-service-migrate:
@@ -115,10 +116,10 @@ services:
     environment:
       APP_ENV: ${APP_ENV}
       LOG_LEVEL: ${LOG_LEVEL}
-      TAG_SERVICE_WORKER_HTTP_PORT: "9103"
+      TAG_SERVICE_WORKER_HTTP_PORT: "9203"
       TAG_SERVICE_DB_DATABASE_URL: postgres://${TAG_SERVICE_DB_USER}:${TAG_SERVICE_DB_PASSWORD}@tag-service-postgres:5432/${TAG_SERVICE_DB_NAME}?sslmode=disable
-      CLEANER_INTERVAL: 1h
-      CLEANER_RETENTION: 168h
+      CLEANER_INTERVAL: ${CLEANER_INTERVAL:-1h}
+      CLEANER_RETENTION: ${CLEANER_RETENTION:-168h}
     command: ["./worker", "cleaner", "--target=inbox"]
     depends_on:
       tag-service-migrate:
@@ -136,8 +137,8 @@ services:
     environment:
       APP_ENV: ${APP_ENV}
       LOG_LEVEL: ${LOG_LEVEL}
-      TAG_SERVICE_WORKER_HTTP_PORT: "9102"
-      KAFKA_BROKERS: kafka:29092
+      TAG_SERVICE_WORKER_HTTP_PORT: "9204"
+      KAFKA_BROKERS: ${KAFKA_BOOTSTRAP_SERVERS:-kafka:29092}
       TAG_SERVICE_DB_DATABASE_URL: postgres://${TAG_SERVICE_DB_USER}:${TAG_SERVICE_DB_PASSWORD}@tag-service-postgres:5432/${TAG_SERVICE_DB_NAME}?sslmode=disable
     command: ["./worker", "consumer", "--topic=user.registered", "--group=tag-service.user-registered"]
     depends_on:
