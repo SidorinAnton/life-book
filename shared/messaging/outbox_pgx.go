@@ -30,32 +30,76 @@ func NewOutboxCleaner(pool *pgxpool.Pool) *OutboxCleaner {
 	return &OutboxCleaner{pool: pool}
 }
 
-// DeletePublishedBefore удаляет published-записи старше cutoff.
+// DeletePublishedBefore удаляет published-записи старше cutoff батчами.
 //
 // В реальности:
-//   - Удаляют батчами (LIMIT 1000 в подзапросе), чтобы не держать долгую
-//     блокировку на большой таблице. DELETE ... WHERE ... LIMIT 1000 в цикле.
-//   - Или партиционируют таблицу по created_at (RANGE partition) и делают
-//     DROP PARTITION -- мгновенно, без блокировок. Это стандарт для больших
-//     outbox-таблиц (и для любых логов/событий).
-//   - failed-записи НЕ удаляют (нужен ручной разбор) -- или архивируют в
-//     отдельную таблицу outbox_failed для аудита.
-func (c *OutboxCleaner) DeletePublishedBefore(ctx context.Context, cutoff time.Time) (int64, error) {
+//   - Удаляют батчами (LIMIT 1000 в подзапросе), чтобы не держать долгую блокировку на большой таблице
+//   - Или партиционируют таблицу по created_at (RANGE partition) и делают DROP PARTITION -- мгновенно, без блокировок
+//   - failed-записи НЕ удаляют (нужен ручной разбор) -- или архивируют в отдельную таблицу outbox_failed для аудита
+func (c *OutboxCleaner) DeletePublishedBefore(ctx context.Context,
+	cutoff time.Time,
+	batchSize int, // Размер одной пачки DELETE (по умолчанию 1000).
+	maxBatches int, // Максимум пачек за один вызов (0 -- без лимита).
+	pause time.Duration, // Пауза между пачками, чтобы снизить давление на I/O и WAL.
+) (int64, error) {
 	if c.pool == nil {
 		return 0, errors.New("outbox delete published: pool is required")
 	}
 
-	const query = `
-		DELETE FROM outbox
-		WHERE status = 'published'
-		  AND published_at IS NOT NULL
-		  AND published_at < $1
-	`
-	cmdTag, err := c.pool.Exec(ctx, query, cutoff)
-	if err != nil {
-		return 0, fmt.Errorf("outbox delete published before: %w", err)
+	if batchSize <= 0 {
+		batchSize = 1000
 	}
-	return cmdTag.RowsAffected(), nil
+
+	const query = `
+		WITH batch AS (
+			SELECT id
+			FROM outbox
+			WHERE status = 'published'
+			  AND published_at IS NOT NULL
+			  AND published_at < $1
+			ORDER BY published_at, id
+			LIMIT $2
+		)
+		
+		DELETE FROM outbox o
+		USING batch
+		WHERE o.id = batch.id
+	`
+
+	var totalDeleted int64
+	for batchNum := 0; ; batchNum++ {
+		if err := ctx.Err(); err != nil {
+			return totalDeleted, fmt.Errorf("outbox delete published batch: %w", err)
+		}
+		if maxBatches > 0 && batchNum >= maxBatches {
+			break
+		}
+
+		cmdTag, err := c.pool.Exec(ctx, query, cutoff, batchSize)
+		if err != nil {
+			return totalDeleted, fmt.Errorf("outbox delete published before: %w", err)
+		}
+
+		deleted := cmdTag.RowsAffected()
+		totalDeleted += deleted
+
+		// Если удалили меньше лимита -- старых published-записей больше нет.
+		if deleted < int64(batchSize) {
+			break
+		}
+
+		if pause > 0 {
+			timer := time.NewTimer(pause)
+			select {
+			case <-ctx.Done():
+				timer.Stop()
+				return totalDeleted, fmt.Errorf("outbox delete published batch: %w", ctx.Err())
+			case <-timer.C:
+			}
+		}
+	}
+
+	return totalDeleted, nil
 }
 
 // ===============
