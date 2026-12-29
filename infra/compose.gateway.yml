@@ -1,0 +1,55 @@
+services:
+  gateway-redis:
+    image: redis:7-alpine
+    container_name: lifebook-gateway-redis
+    environment:
+      GATEWAY_REDIS_PASSWORD: ${GATEWAY_REDIS_PASSWORD}
+    command:
+      - sh
+      - -c
+      - exec redis-server --appendonly no --requirepass "$$GATEWAY_REDIS_PASSWORD"
+    healthcheck:
+      test:
+        - CMD-SHELL
+        - REDISCLI_AUTH="$$GATEWAY_REDIS_PASSWORD" redis-cli ping
+      interval: 5s
+      timeout: 3s
+      retries: 5
+      start_period: 5s
+    networks:
+      - gateway-net
+
+  gateway-app:
+    build:
+      context: ..
+      dockerfile: services/gateway/Dockerfile
+    container_name: lifebook-gateway-app
+    env_file:
+      - ../.env
+    environment:
+      APP_ENV: ${APP_ENV}
+      LOG_LEVEL: ${LOG_LEVEL}
+      KAFKA_BROKERS: kafka:29092
+      GATEWAY_HTTP_PORT: ${GATEWAY_HTTP_PORT}
+      GATEWAY_REDIS_DB: ${GATEWAY_REDIS_DB}
+      GATEWAY_REDIS_ADDR: gateway-redis:6379
+      RATE_LIMIT_RPS: ${RATE_LIMIT_RPS}
+      GATEWAY_REDIS_PASSWORD: ${GATEWAY_REDIS_PASSWORD}
+      USER_SERVICE_GRPC_ADDR: user-service-app:${USER_SERVICE_GRPC_PORT}
+      TAG_SERVICE_GRPC_ADDR: tag-service-app:${TAG_SERVICE_GRPC_PORT}
+    ports:
+      - "${GATEWAY_HTTP_PORT}:${GATEWAY_HTTP_PORT}"
+    depends_on:
+      gateway-redis:
+        condition: service_healthy
+      kafka: 
+        condition: service_healthy
+    healthcheck:
+      test: ["CMD-SHELL", "wget -qO- http://localhost:${GATEWAY_HTTP_PORT}/healthz || exit 1"]
+      interval: 5s
+      timeout: 3s
+      retries: 5
+      start_period: 10s
+    networks:
+      - app-net
+      - gateway-net

@@ -1,0 +1,110 @@
+x-user-worker-base: &user-worker-base
+  build:
+    context: ..
+    dockerfile: services/user-service/Dockerfile
+  env_file:
+    - ../.env
+  networks:
+    - user-service-net
+    - app-net
+
+services:
+  user-service-postgres:
+    image: postgres:18-alpine
+    container_name: lifebook-user-service-postgres
+    environment:
+      POSTGRES_DB: ${USER_SERVICE_DB_NAME}
+      POSTGRES_USER: ${USER_SERVICE_DB_USER}
+      POSTGRES_PASSWORD: ${USER_SERVICE_DB_PASSWORD}
+    ports:
+      - "${USER_SERVICE_DB_PORT}:5432"
+    volumes:
+      - user-service-pgdata:/var/lib/postgresql/18/docker
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U ${USER_SERVICE_DB_USER} -d ${USER_SERVICE_DB_NAME}"]
+      interval: 5s
+      timeout: 5s
+      retries: 10
+      start_period: 10s
+    networks:
+      - user-service-net
+
+  user-service-migrate:
+    <<: *user-worker-base
+    container_name: lifebook-user-service-migrate
+    restart: "no"
+    environment:
+      APP_ENV: ${APP_ENV}
+      LOG_LEVEL: ${LOG_LEVEL}
+      USER_SERVICE_DB_DATABASE_URL: postgres://${USER_SERVICE_DB_USER}:${USER_SERVICE_DB_PASSWORD}@user-service-postgres:5432/${USER_SERVICE_DB_NAME}?sslmode=disable
+    command: ["./migrate", "-dir=up", "-path=migrations"]
+    depends_on:
+      user-service-postgres:
+        condition: service_healthy
+
+  user-service-app:
+    <<: *user-worker-base
+    container_name: lifebook-user-service-app
+    environment:
+      APP_ENV: ${APP_ENV}
+      LOG_LEVEL: ${LOG_LEVEL}
+      KAFKA_BROKERS: kafka:29092
+      USER_SERVICE_HTTP_PORT: ${USER_SERVICE_HTTP_PORT}
+      USER_SERVICE_DB_DATABASE_URL: postgres://${USER_SERVICE_DB_USER}:${USER_SERVICE_DB_PASSWORD}@user-service-postgres:5432/${USER_SERVICE_DB_NAME}?sslmode=disable
+    depends_on:
+      user-service-migrate:
+        condition: service_completed_successfully
+      kafka: 
+        condition: service_healthy
+    healthcheck:
+      test: ["CMD-SHELL", "wget -qO- http://localhost:${USER_SERVICE_HTTP_PORT}/readyz || exit 1"]
+      interval: 5s
+      timeout: 3s
+      retries: 5
+      start_period: 10s
+
+  user-service-worker-relay:
+    <<: *user-worker-base
+    container_name: lifebook-user-service-worker-relay
+    environment:
+      APP_ENV: ${APP_ENV}
+      LOG_LEVEL: ${LOG_LEVEL}
+      USER_SERVICE_WORKER_HTTP_PORT: "9101"
+      KAFKA_BROKERS: kafka:29092
+      USER_SERVICE_DB_DATABASE_URL: postgres://${USER_SERVICE_DB_USER}:${USER_SERVICE_DB_PASSWORD}@user-service-postgres:5432/${USER_SERVICE_DB_NAME}?sslmode=disable
+      OUTBOX_BATCH_SIZE: "10"
+      OUTBOX_POLL_INTERVAL: 250ms
+      OUTBOX_LEASE_TTL: 30s
+    command: ["./worker", "relay"]
+    depends_on:
+      user-service-migrate:
+        condition: service_completed_successfully
+      kafka:
+        condition: service_healthy
+    healthcheck:
+      test: ["CMD-SHELL", "wget -qO- http://localhost:${USER_SERVICE_WORKER_HTTP_PORT}/healthz || exit 1"]
+      interval: 5s
+      timeout: 3s
+      retries: 5
+      start_period: 10s
+
+  user-service-worker-cleaner-outbox:
+    <<: *user-worker-base
+    container_name: lifebook-user-service-worker-cleaner-outbox
+    environment:
+      APP_ENV: ${APP_ENV}
+      LOG_LEVEL: ${LOG_LEVEL}
+      USER_SERVICE_WORKER_HTTP_PORT: "9101"
+      USER_SERVICE_DB_DATABASE_URL: postgres://${USER_SERVICE_DB_USER}:${USER_SERVICE_DB_PASSWORD}@user-service-postgres:5432/${USER_SERVICE_DB_NAME}?sslmode=disable
+      CLEANER_INTERVAL: 1h
+      CLEANER_RETENTION: 168h
+    command: ["./worker", "cleaner", "--target=outbox"]
+    depends_on:
+      user-service-migrate:
+        condition: service_completed_successfully
+    healthcheck:
+      test: ["CMD-SHELL", "wget -qO- http://localhost:${USER_SERVICE_WORKER_HTTP_PORT}/healthz || exit 1"]
+      interval: 5s
+      timeout: 3s
+      retries: 5
+      start_period: 10s
