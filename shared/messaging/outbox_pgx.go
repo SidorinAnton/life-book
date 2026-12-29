@@ -174,25 +174,6 @@ func (r *OutboxTxRepository) Enqueue(ctx context.Context, rec OutboxRecord) erro
 // каждые N секунд, пока работает.
 const defaultOutboxLeaseTTL = 30 * time.Second
 
-const outboxColumns = `
-	id,
-	event_id,
-	event_type,
-	topic,
-	partition_key,
-	payload,
-	headers,
-	status,
-	attempts,
-	max_attempts,
-	next_attempt_at,
-	last_error,
-	worker_id,
-	locked_until,
-	created_at,
-	published_at
-`
-
 // Метрики (outbox_lag_seconds, outbox_pending_count, outbox_publish_errors_total)
 // 	вешают на каждый метод -- чтобы видеть, что relay не отстаёт.
 
@@ -237,22 +218,42 @@ func (r *OutboxRelayRepository) ClaimPending(ctx context.Context, batchSize int,
 
 	const query = `
 		WITH claimed AS (
-			SELECT id
-			FROM outbox
-			WHERE (status = 'pending' AND next_attempt_at <= NOW())
-			   OR (status = 'processing' AND locked_until < NOW())
-			ORDER BY next_attempt_at
-			LIMIT $1
+			SELECT o.id
+			FROM outbox o
+			WHERE o.status = 'pending'
+			AND o.next_attempt_at <= NOW()
+			AND (o.locked_until IS NULL OR o.locked_until < NOW())
+			AND o.attempts < o.max_attempts
+			ORDER BY o.created_at ASC
 			FOR UPDATE SKIP LOCKED
+			LIMIT $1
 		)
 		
 		UPDATE outbox o
 		SET status = 'processing',
-		    worker_id = $2,
-		    locked_until = $3
+			worker_id = $2,
+			locked_until = $3,
+			attempts = o.attempts + 1
 		FROM claimed
 		WHERE o.id = claimed.id
-		RETURNING ` + outboxColumns
+		RETURNING
+			o.id,
+			o.event_id,
+			o.event_type,
+			o.topic,
+			o.partition_key,
+			o.payload,
+			o.headers,
+			o.status,
+			o.attempts,
+			o.max_attempts,
+			o.next_attempt_at,
+			o.last_error,
+			o.worker_id,
+			o.locked_until,
+			o.created_at,
+			o.published_at;
+	`
 
 	rows, err := r.pool.Query(ctx, query, batchSize, workerID, leaseUntil)
 	if err != nil {
