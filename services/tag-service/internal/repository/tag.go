@@ -196,18 +196,6 @@ func (r *TagRepository) UpdateByID(ctx context.Context, userID, tagID uuid.UUID,
 	return tag, nil
 }
 
-func (r *TagRepository) DeleteByID(ctx context.Context, userID, tagID uuid.UUID) error {
-	const query = `DELETE FROM tags WHERE user_id = $1 AND id = $2`
-	cmdTag, err := r.pool.Exec(ctx, query, userID, tagID)
-	if err != nil {
-		return fmt.Errorf("delete tag by id: %w", err)
-	}
-	if cmdTag.RowsAffected() == 0 {
-		return ErrTagNotFound
-	}
-	return nil
-}
-
 // ====================== TagTxRepository ======================
 
 // TagTxRepository выполняет операции над tags строго внутри одной pgx.Tx.
@@ -255,4 +243,21 @@ func (r *TagTxRepository) SeedMany(ctx context.Context, items []CreateTagParams)
 		seeded = append(seeded, tag)
 	}
 	return seeded, nil
+}
+
+// DeleteByID удаляет тег пользователя строго внутри транзакции.
+func (r *TagTxRepository) DeleteByID(ctx context.Context, userID, tagID uuid.UUID) error {
+	if r.tx == nil {
+		return errors.New("delete tag: tx is required")
+	}
+
+	const query = `DELETE FROM tags WHERE user_id = $1 AND id = $2`
+	cmdTag, err := r.tx.Exec(ctx, query, userID, tagID)
+	if err != nil {
+		return fmt.Errorf("delete tag by id: %w", err)
+	}
+	if cmdTag.RowsAffected() == 0 {
+		return ErrTagNotFound
+	}
+	return nil
 }

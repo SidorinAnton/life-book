@@ -46,6 +46,29 @@ CREATE TABLE IF NOT EXISTS consumer_inbox (
     CONSTRAINT chk_consumer_inbox_event_id_not_blank CHECK (btrim(event_id) <> '')
 );
 
+CREATE TABLE IF NOT EXISTS outbox (
+    id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+    event_id TEXT NOT NULL UNIQUE,
+    event_type TEXT NOT NULL,  -- 'user.registered', 'tag.deleted', ...
+    topic TEXT NOT NULL,
+    partition_key TEXT NOT NULL,
+    payload BYTEA NOT NULL,
+    headers JSONB NOT NULL DEFAULT '{}'::jsonb,
+    status TEXT NOT NULL DEFAULT 'pending',
+    attempts INT NOT NULL DEFAULT 0,
+    max_attempts INT NOT NULL DEFAULT 10,
+    next_attempt_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+    last_error TEXT,
+    worker_id TEXT,
+    locked_until TIMESTAMPTZ,
+    created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+    published_at TIMESTAMPTZ,
+
+    CONSTRAINT chk_outbox_status CHECK (status IN ('pending', 'processing', 'published', 'failed')),
+    CONSTRAINT chk_outbox_attempts CHECK (attempts >= 0),
+    CONSTRAINT chk_outbox_max_attempts CHECK (max_attempts > 0)
+);
+
 CREATE INDEX IF NOT EXISTS idx_tags_user_order
     ON tags (user_id, sort_order, name);
 
@@ -66,6 +89,19 @@ CREATE INDEX IF NOT EXISTS idx_consumer_inbox_processed_at
 CREATE INDEX IF NOT EXISTS idx_consumer_inbox_group_status
     ON consumer_inbox (consumer_group, status);
 
+
+CREATE INDEX IF NOT EXISTS idx_outbox_pending
+    ON outbox (next_attempt_at)
+    WHERE status = 'pending';
+CREATE INDEX IF NOT EXISTS idx_outbox_processing
+    ON outbox (locked_until)
+    WHERE status = 'processing';
+CREATE INDEX IF NOT EXISTS idx_outbox_published_at
+    ON outbox (published_at)
+    WHERE status = 'published';
+CREATE INDEX IF NOT EXISTS idx_outbox_partition_key
+    ON outbox (partition_key);
+
 -- +goose Down
 DROP INDEX IF EXISTS idx_consumer_inbox_group_status;
 DROP INDEX IF EXISTS idx_consumer_inbox_processed_at;
@@ -73,7 +109,12 @@ DROP INDEX IF EXISTS idx_entity_tags_entity;
 DROP INDEX IF EXISTS idx_entity_tags_user_entity_type;
 DROP INDEX IF EXISTS idx_tags_user_parent;
 DROP INDEX IF EXISTS idx_tags_user_order;
+DROP INDEX IF EXISTS idx_outbox_partition_key;
+DROP INDEX IF EXISTS idx_outbox_published_at;
+DROP INDEX IF EXISTS idx_outbox_processing;
+DROP INDEX IF EXISTS idx_outbox_pending;
 
+DROP TABLE IF EXISTS outbox;
 DROP TABLE IF EXISTS consumer_inbox;
 DROP TABLE IF EXISTS entity_tags;
 DROP TABLE IF EXISTS tags;

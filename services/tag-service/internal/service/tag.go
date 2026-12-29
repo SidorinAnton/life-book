@@ -9,12 +9,15 @@ import (
 	"time"
 	"unicode"
 
+	tageventsv1 "github.com/SidorinAnton/life-book/proto/events/tag/v1"
 	"github.com/SidorinAnton/life-book/services/tag-service/internal/model"
 	"github.com/SidorinAnton/life-book/services/tag-service/internal/repository"
 	"github.com/SidorinAnton/life-book/shared/db"
+	"github.com/SidorinAnton/life-book/shared/messaging"
 	"github.com/SidorinAnton/life-book/shared/meta"
 	"github.com/SidorinAnton/life-book/shared/shaerrors"
 	"github.com/google/uuid"
+	"google.golang.org/protobuf/proto"
 )
 
 var (
@@ -42,7 +45,6 @@ type TagStore interface {
 	GetByID(ctx context.Context, userID, tagID uuid.UUID) (*model.Tag, error)
 	ListByUserID(ctx context.Context, userID uuid.UUID) ([]*model.Tag, error)
 	UpdateByID(ctx context.Context, userID, tagID uuid.UUID, params repository.UpdateTagParams) (*model.Tag, error)
-	DeleteByID(ctx context.Context, userID, tagID uuid.UUID) error
 }
 
 type CreateTagParams struct {
@@ -229,6 +231,8 @@ func (s *TagService) UpdateTag(ctx context.Context, tagID uuid.UUID, params Upda
 	return updated, nil
 }
 
+// DeleteTag идемпотентно (через outbox) оповещает сервисы,
+// которым нужен тег, что тег удален (событие tag.deleted)
 func (s *TagService) DeleteTag(ctx context.Context, tagID uuid.UUID) error {
 	userID, err := meta.ExtractUserID(ctx)
 	if err != nil {
@@ -238,13 +242,69 @@ func (s *TagService) DeleteTag(ctx context.Context, tagID uuid.UUID) error {
 		return fmt.Errorf("%w: invalid tag_id", shaerrors.ErrInvalidInput)
 	}
 
-	if err := s.tags.DeleteByID(ctx, userID, tagID); err != nil {
-		if errors.Is(err, repository.ErrTagNotFound) {
-			return ErrTagNotFound
+	deletedAt := time.Now().UTC()
+
+	err = s.uow.Do(ctx, func(ctx context.Context, scope repository.TagTxScope) error {
+		if err := scope.Tags().DeleteByID(ctx, userID, tagID); err != nil {
+			if errors.Is(err, repository.ErrTagNotFound) {
+				return ErrTagNotFound
+			}
+			return fmt.Errorf("delete tag: %w", err)
 		}
-		return fmt.Errorf("delete tag: %w", err)
+
+		eventID, err := uuid.NewV7()
+		if err != nil {
+			return fmt.Errorf("generate event_id (uuid v7): %w", err)
+		}
+		eventIDStr := eventID.String()
+
+		payload, err := proto.Marshal(&tageventsv1.TagDeleted{
+			EventId:   eventIDStr,
+			UserId:    userID.String(),
+			TagId:     tagID.String(),
+			DeletedAt: deletedAt.Format(time.RFC3339),
+		})
+		if err != nil {
+			return fmt.Errorf("marshal TagDeleted: %w", err)
+		}
+
+		rec := messaging.OutboxRecord{
+			EventID:      eventIDStr,
+			EventType:    "tag.deleted",
+			Topic:        "tag.deleted",
+			PartitionKey: userID.String(),
+			Payload:      payload,
+			Headers:      buildOutboxHeaders(ctx),
+			MaxAttempts:  10,
+		}
+
+		if err := scope.Outbox().Enqueue(ctx, rec); err != nil {
+			return fmt.Errorf("enqueue outbox: %w", err)
+		}
+		return nil
+	})
+
+	if err != nil {
+		return err
 	}
 	return nil
+}
+
+func buildOutboxHeaders(ctx context.Context) map[string]string {
+	headers := make(map[string]string)
+	if ctx == nil {
+		return headers
+	}
+	if reqID, ok := meta.RequestIDFromContext(ctx); ok && reqID != "" {
+		headers[meta.RequestID] = reqID
+	}
+	if traceID, ok := meta.TraceIDFromContext(ctx); ok && traceID != "" {
+		headers[meta.TraceID] = traceID
+	}
+	if spanID, ok := meta.SpanIDFromContext(ctx); ok && spanID != "" {
+		headers[meta.SpanID] = spanID
+	}
+	return headers
 }
 
 // SeedSystemTagsForEvent идемпотентно (через transactional inbox) засевает базовые сферы жизни

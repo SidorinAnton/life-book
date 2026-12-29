@@ -106,7 +106,7 @@ func TestTagRepository_CRUD_Hierarchy_And_Isolation(t *testing.T) {
 	if err != nil {
 		t.Fatalf("Create grandChild: %v", err)
 	}
-	if err := repo.DeleteByID(ctx, userA, root.ID); err != nil {
+	if _, err := deleteTagInTx(ctx, t, userA, root.ID); err != nil {
 		t.Fatalf("DeleteByID root: %v", err)
 	}
 	gotGrandChild, err := repo.GetByID(ctx, userA, grandChild.ID)
@@ -152,5 +152,13 @@ func seedManyInTx(ctx context.Context, t *testing.T, items []CreateTagParams) ([
 	return db.WithTx(ctx, testPool, func(tx pgx.Tx) ([]*model.Tag, error) {
 		txRepo := &TagTxRepository{tx: tx}
 		return txRepo.SeedMany(ctx, items)
+	})
+}
+
+func deleteTagInTx(ctx context.Context, t *testing.T, userID, tagID uuid.UUID) (struct{}, error) {
+	t.Helper()
+	return db.WithTx(ctx, testPool, func(tx pgx.Tx) (struct{}, error) {
+		txRepo := &TagTxRepository{tx: tx}
+		return struct{}{}, txRepo.DeleteByID(ctx, userID, tagID)
 	})
 }

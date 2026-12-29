@@ -73,23 +73,39 @@ func (m *mockInboxTxStore) MarkProcessedTx(ctx context.Context, consumerGroup, e
 	return m.markProcessedFn(ctx, consumerGroup, eventID, processedAt)
 }
 
-type mockTagSeeder struct {
-	seedManyFn func(ctx context.Context, items []repository.CreateTagParams) ([]*model.Tag, error)
+type mockOutboxTxStore struct {
+	enqueueFn func(ctx context.Context, rec messaging.OutboxRecord) error
 }
 
-func (m *mockTagSeeder) SeedMany(ctx context.Context, items []repository.CreateTagParams) ([]*model.Tag, error) {
+func (m *mockOutboxTxStore) Enqueue(ctx context.Context, rec messaging.OutboxRecord) error {
+	if m.enqueueFn == nil {
+		return errors.New("unexpected Enqueue call")
+	}
+	return m.enqueueFn(ctx, rec)
+}
+
+type mockTagTxStore struct {
+	seedManyFn func(ctx context.Context, items []repository.CreateTagParams) ([]*model.Tag, error)
+	deleteByID func(ctx context.Context, userID, tagID uuid.UUID) error
+}
+
+func (m *mockTagTxStore) SeedMany(ctx context.Context, items []repository.CreateTagParams) ([]*model.Tag, error) {
 	return m.seedManyFn(ctx, items)
+}
+
+func (m *mockTagTxStore) DeleteByID(ctx context.Context, userID, tagID uuid.UUID) error {
+	return m.deleteByID(ctx, userID, tagID)
 }
 
 type mockTxScope struct {
 	inbox  messaging.InboxTxStore
 	outbox messaging.OutboxTxStore
-	tags   repository.TagSeederTxStore
+	tags   repository.TagTxStore
 }
 
-func (s *mockTxScope) Inbox() messaging.InboxTxStore     { return s.inbox }
-func (s *mockTxScope) Outbox() messaging.OutboxTxStore   { return s.outbox }
-func (s *mockTxScope) Tags() repository.TagSeederTxStore { return s.tags }
+func (s *mockTxScope) Inbox() messaging.InboxTxStore   { return s.inbox }
+func (s *mockTxScope) Outbox() messaging.OutboxTxStore { return s.outbox }
+func (s *mockTxScope) Tags() repository.TagTxStore     { return s.tags }
 
 type mockUnitOfWork struct {
 	doFn func(ctx context.Context, fn func(ctx context.Context, scope repository.TagTxScope) error) error
@@ -322,6 +338,8 @@ func TestTagService_UpdateTag_CycleAndEmptyChecks(t *testing.T) {
 	}
 }
 
+// =====
+
 func TestTagService_DeleteTag_NotFoundAndMissingUser(t *testing.T) {
 	tagID := uuid.New()
 
@@ -330,11 +348,20 @@ func TestTagService_DeleteTag_NotFoundAndMissingUser(t *testing.T) {
 		t.Fatal("expected error when user_id is missing in context")
 	}
 
-	svc = NewTagService(&mockTagStore{
-		deleteByIDFn: func(ctx context.Context, uid, id uuid.UUID) error {
-			return repository.ErrTagNotFound
+	uow := &mockUnitOfWork{
+		doFn: func(ctx context.Context, fn func(ctx context.Context, scope repository.TagTxScope) error) error {
+			return fn(ctx, &mockTxScope{
+				tags: &mockTagTxStore{
+					deleteByID: func(ctx context.Context, uid, id uuid.UUID) error {
+						return repository.ErrTagNotFound
+					},
+				},
+				outbox: &mockOutboxTxStore{},
+			})
 		},
-	}, &mockUnitOfWork{})
+	}
+
+	svc = NewTagService(&mockTagStore{}, uow)
 	err := svc.DeleteTag(ctxWithTagUserID(uuid.New()), tagID)
 	if !errors.Is(err, ErrTagNotFound) {
 		t.Fatalf("got err %v, want %v", err, ErrTagNotFound)
@@ -369,7 +396,7 @@ func TestTagService_SeedSystemTagsForEvent_ClaimsOnceAndSkipsDuplicate(t *testin
 		},
 	}
 
-	seeder := &mockTagSeeder{
+	tags := &mockTagTxStore{
 		seedManyFn: func(ctx context.Context, items []repository.CreateTagParams) ([]*model.Tag, error) {
 			seedCalls++
 			if len(items) == 0 {
@@ -383,7 +410,7 @@ func TestTagService_SeedSystemTagsForEvent_ClaimsOnceAndSkipsDuplicate(t *testin
 		doFn: func(ctx context.Context, fn func(ctx context.Context, scope repository.TagTxScope) error) error {
 			return fn(ctx, &mockTxScope{
 				inbox: inbox,
-				tags:  seeder,
+				tags:  tags,
 			})
 		},
 	}
@@ -402,5 +429,66 @@ func TestTagService_SeedSystemTagsForEvent_ClaimsOnceAndSkipsDuplicate(t *testin
 	}
 	if len(marked) != 1 || marked[0] != consumerGroup+":"+eventID {
 		t.Fatalf("unexpected marked events: %+v", marked)
+	}
+}
+
+func TestTagService_DeleteTag_DeletesAndEnqueuesOutbox(t *testing.T) {
+	userID := uuid.New()
+	tagID := uuid.New()
+	ctx := meta.WithRequestID(ctxWithTagUserID(userID), "req-123")
+
+	var deletedTagID uuid.UUID
+	var enqueued messaging.OutboxRecord
+	var enqueueCalls int
+
+	outbox := &mockOutboxTxStore{
+		enqueueFn: func(ctx context.Context, rec messaging.OutboxRecord) error {
+			enqueueCalls++
+			enqueued = rec
+			return nil
+		},
+	}
+
+	tags := &mockTagTxStore{
+		deleteByID: func(ctx context.Context, uid, id uuid.UUID) error {
+			if uid != userID {
+				t.Fatalf("userID: got %v, want %v", uid, userID)
+			}
+			deletedTagID = id
+			return nil
+		},
+	}
+
+	uow := &mockUnitOfWork{
+		doFn: func(ctx context.Context, fn func(ctx context.Context, scope repository.TagTxScope) error) error {
+			return fn(ctx, &mockTxScope{
+				outbox: outbox,
+				tags:   tags,
+			})
+		},
+	}
+
+	svc := NewTagService(&mockTagStore{}, uow)
+	if err := svc.DeleteTag(ctx, tagID); err != nil {
+		t.Fatalf("DeleteTag: %v", err)
+	}
+
+	if deletedTagID != tagID {
+		t.Fatalf("deleted tagID: got %v, want %v", deletedTagID, tagID)
+	}
+	if enqueueCalls != 1 {
+		t.Fatalf("Enqueue calls: got %d, want 1", enqueueCalls)
+	}
+	if enqueued.EventType != "tag.deleted" || enqueued.Topic != "tag.deleted" {
+		t.Fatalf("unexpected event/topic: %+v", enqueued)
+	}
+	if enqueued.PartitionKey != userID.String() {
+		t.Fatalf("PartitionKey: got %q, want %q", enqueued.PartitionKey, userID.String())
+	}
+	if len(enqueued.Payload) == 0 {
+		t.Fatal("expected non-empty protobuf payload")
+	}
+	if enqueued.Headers[meta.RequestID] != "req-123" {
+		t.Fatalf("request_id header: got %q, want req-123", enqueued.Headers[meta.RequestID])
 	}
 }

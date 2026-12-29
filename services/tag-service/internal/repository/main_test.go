@@ -45,7 +45,7 @@ func runRepositoryTests(m *testing.M) int {
 func resetDB(t *testing.T, ctx context.Context) {
 	t.Helper()
 	// entity_tags ссылается на tags через FK; CASCADE гарантирует чистый сброс связей и тегов.
-	if _, err := testPool.Exec(ctx, "TRUNCATE TABLE entity_tags, tags RESTART IDENTITY CASCADE"); err != nil {
+	if _, err := testPool.Exec(ctx, "TRUNCATE TABLE entity_tags, tags, outbox RESTART IDENTITY CASCADE"); err != nil {
 		t.Fatalf("truncate tables: %v", err)
 	}
 }

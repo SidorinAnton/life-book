@@ -1,0 +1,19 @@
+syntax = "proto3";
+
+package events.tag.v1;
+
+option go_package = "github.com/SidorinAnton/life-book/proto/events/tag/v1;tageventsv1";
+
+// TagDeleted -- событие "тег удалён".
+//
+// Публикует: tag-service (через outbox, в той же транзакции, что и DELETE FROM tags).
+// Потребляют: сервисы с денормализованными tag_ids / entity_tags.
+//
+// Kafka-топик: "tag.deleted"
+// Partition key: user_id (строкой) -- гарантирует порядок событий одного пользователя.
+message TagDeleted {
+  string event_id = 1;
+  string user_id = 2;
+  string tag_id = 3;
+  string deleted_at = 4; // RFC3339 (UTC)
+}

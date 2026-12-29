@@ -85,7 +85,7 @@ func TestEntityTagRepository_Attach_Sync_List_Detach_And_Cascade(t *testing.T) {
 	}
 
 	// Каскадное удаление связей при удалении тега.
-	if err := tagRepo.DeleteByID(ctx, userID, tag2.ID); err != nil {
+	if _, err := deleteTagInTx(ctx, t, userID, tag2.ID); err != nil {
 		t.Fatalf("DeleteByID tag2: %v", err)
 	}
 	links, err = linkRepo.ListEntitiesByTag(ctx, userID, tag2.ID, model.EntityTypeGoal)
