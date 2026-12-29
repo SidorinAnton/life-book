@@ -49,15 +49,14 @@ func main() {
 	defer pool.Close()
 
 	// 2. Репозитории
-	outboxRepo := repository.NewOutboxRepository(pool, 0)
 	userRepo := repository.NewUserRepository(pool)
 	tokenRepo := repository.NewRefreshTokenRepository(pool)
-	regRepo := repository.NewUserRegistrationRepository(pool, outboxRepo)
+	regUow := repository.NewRegistrationUnitOfWork(pool)
 	profileRepo := repository.NewProfileRepository(pool)
 	settingsRepo := repository.NewSettingsRepository(pool)
 
 	// 3. Сервис
-	authSvc := service.NewAuthService(userRepo, tokenRepo, regRepo, service.AuthConfig{
+	authSvc := service.NewAuthService(userRepo, tokenRepo, regUow, service.AuthConfig{
 		AccessSecret:  jwtAccessSecret,
 		RefreshSecret: config.String("JWT_REFRESH_SECRET", ""),
 		AccessTTL:     config.Duration("JWT_ACCESS_TTL", 15*time.Minute),

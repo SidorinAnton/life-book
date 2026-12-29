@@ -8,6 +8,8 @@ import (
 
 	"github.com/SidorinAnton/life-book/services/user-service/internal/model"
 	"github.com/SidorinAnton/life-book/services/user-service/internal/repository"
+	"github.com/SidorinAnton/life-book/shared/db"
+	"github.com/SidorinAnton/life-book/shared/messaging"
 	"github.com/SidorinAnton/life-book/shared/shaerrors"
 	"github.com/google/uuid"
 	"golang.org/x/crypto/bcrypt"
@@ -18,11 +20,16 @@ const (
 	testRefreshSecret = "test_refresh_secret"
 )
 
-func newTestAuthService(t *testing.T, users *mockUserStore, tokens *mockRefreshTokenStore, register *mockRegistrationStore) *AuthService {
+func newTestAuthService(
+	t *testing.T,
+	users *mockUserStore,
+	tokens *mockRefreshTokenStore,
+	regUow db.Transactor[repository.RegistrationTxScope],
+) *AuthService {
 	t.Helper()
 	// В реальности в тестах иногда оборачивают time.Now в провайдер часов (clock),
 	// чтобы детерминированно проверять истечение TTL без sleep и привязки к реальному времени.
-	return NewAuthService(users, tokens, register, AuthConfig{
+	return NewAuthService(users, tokens, regUow, AuthConfig{
 		AccessSecret:  testAccessSecret,
 		RefreshSecret: testRefreshSecret,
 		AccessTTL:     15 * time.Minute,
@@ -47,24 +54,20 @@ func TestRegister_ValidationAndNormalization(t *testing.T) {
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
 			regCalled := false
-			reg := &mockRegistrationStore{
-				registerFn: func(
-					ctx context.Context,
-					params repository.CreateRegistrationParams,
-					_ repository.OutboxRecordBuilder,
-				) (*model.RegistrationResult, error) {
+			regUow := &mockRegistrationUoW{
+				doFn: func(ctx context.Context, fn func(ctx context.Context, scope repository.RegistrationTxScope) error) error {
 					regCalled = true
-					return nil, nil
+					return nil
 				},
 			}
-			svc := newTestAuthService(t, &mockUserStore{}, &mockRefreshTokenStore{}, reg)
+			svc := newTestAuthService(t, &mockUserStore{}, &mockRefreshTokenStore{}, regUow)
 
 			_, _, err := svc.Register(context.Background(), tt.email, tt.password, nil, nil)
 			if !errors.Is(err, tt.wantErr) {
 				t.Fatalf("got err %v, want %v", err, tt.wantErr)
 			}
 			if regCalled {
-				t.Fatal("registration store must not be called when validation fails")
+				t.Fatal("registration UoW must not be called when validation fails")
 			}
 		})
 	}
@@ -72,51 +75,53 @@ func TestRegister_ValidationAndNormalization(t *testing.T) {
 
 func TestRegister_Success_HashesPasswordAndRefreshToken(t *testing.T) {
 	var gotEmail, gotPassHash, gotTokenHash string
+	var enqueuedRec messaging.OutboxRecord
 	userID := uuid.New()
 
-	reg := &mockRegistrationStore{
-		// Сигнатура registerFn изменилась: добавился buildOutbox.
-		// Здесь проверяем, что сервис передал непустой buildOutbox (callback),
-		// и что сам callback собирает валидный OutboxRecord для user.registered.
-		registerFn: func(ctx context.Context, params repository.CreateRegistrationParams, buildOutbox repository.OutboxRecordBuilder) (*model.RegistrationResult, error) {
-			gotEmail = params.Email
-			gotPassHash = params.PasswordHash
-			gotTokenHash = params.TokenHash
-			// Проверяем, что сервис передал callback (не nil)
-			// Иначе outbox не запишется, и событие user.registered потеряется
-			if buildOutbox == nil {
-				t.Fatal("expected non-nil outbox record builder")
+	regUow := &mockRegistrationUoW{
+		doFn: func(ctx context.Context, fn func(ctx context.Context, scope repository.RegistrationTxScope) error) error {
+			scope := &mockRegistrationScope{
+				users: &mockRegUserTxStore{
+					createFn: func(ctx context.Context, email, passwordHash string) (*model.User, error) {
+						gotEmail = email
+						gotPassHash = passwordHash
+						return &model.User{
+							ID:        userID,
+							Email:     email,
+							Role:      model.RoleUser,
+							Status:    model.StatusActive,
+							CreatedAt: time.Now().UTC(),
+						}, nil
+					},
+				},
+				refreshTokens: &mockRegTokenTxStore{
+					createFn: func(ctx context.Context, uid uuid.UUID, tokenHash string, expiresAt time.Time) (*model.RefreshToken, error) {
+						gotTokenHash = tokenHash
+						return &model.RefreshToken{ID: uuid.New(), UserID: uid, TokenHash: tokenHash, ExpiresAt: expiresAt}, nil
+					},
+				},
+				profiles: &mockRegProfileTxStore{
+					createFn: func(ctx context.Context, uid uuid.UUID, tz, loc *string) (*model.Profile, error) {
+						return &model.Profile{ID: uuid.New(), UserID: uid}, nil
+					},
+				},
+				settings: &mockRegSettingsTxStore{
+					createFn: func(ctx context.Context, uid uuid.UUID) (*model.Settings, error) {
+						return &model.Settings{UserID: uid}, nil
+					},
+				},
+				outbox: &mockOutboxTxStore{
+					enqueueFn: func(ctx context.Context, rec messaging.OutboxRecord) error {
+						enqueuedRec = rec
+						return nil
+					},
+				},
 			}
-			user := &model.User{ID: userID, Email: params.Email, Role: model.RoleUser, Status: model.StatusActive}
-			// Вызываем callback, как это сделал бы репозиторий внутри транзакции
-			rec, err := buildOutbox(user)
-			if err != nil {
-				t.Fatalf("buildOutbox failed: %v", err)
-			}
-			if rec.EventType != "user.registered" {
-				t.Errorf("outbox event_type: got %q, want %q", rec.EventType, "user.registered")
-			}
-			if rec.Topic != "user.registered" {
-				t.Errorf("outbox topic: got %q, want %q", rec.Topic, "user.registered")
-			}
-			if rec.PartitionKey != userID.String() {
-				t.Errorf("outbox partition_key: got %q, want %q", rec.PartitionKey, userID.String())
-			}
-			if rec.EventID == "" {
-				t.Error("outbox event_id must be non-empty")
-			}
-			if len(rec.Payload) == 0 {
-				t.Error("outbox payload must be non-empty (protobuf bytes)")
-			}
-			return &model.RegistrationResult{
-				User:    user,
-				Token:   &model.RefreshToken{ID: uuid.New(), UserID: userID, TokenHash: params.TokenHash, ExpiresAt: params.TokenExpiresAt},
-				Profile: &model.Profile{ID: uuid.New(), UserID: userID},
-			}, nil
+			return fn(ctx, scope)
 		},
 	}
 
-	svc := newTestAuthService(t, &mockUserStore{}, &mockRefreshTokenStore{}, reg)
+	svc := newTestAuthService(t, &mockUserStore{}, &mockRefreshTokenStore{}, regUow)
 	const rawPass = "validpass123"
 
 	user, pair, err := svc.Register(context.Background(), "  USER@Example.COM  ", rawPass, nil, nil)
@@ -131,6 +136,21 @@ func TestRegister_Success_HashesPasswordAndRefreshToken(t *testing.T) {
 	}
 	if err := bcrypt.CompareHashAndPassword([]byte(gotPassHash), []byte(rawPass)); err != nil {
 		t.Fatalf("password hash mismatch: %v", err)
+	}
+	if enqueuedRec.EventType != "user.registered" {
+		t.Errorf("outbox event_type: got %q, want %q", enqueuedRec.EventType, "user.registered")
+	}
+	if enqueuedRec.Topic != "user.registered" {
+		t.Errorf("outbox topic: got %q, want %q", enqueuedRec.Topic, "user.registered")
+	}
+	if enqueuedRec.PartitionKey != userID.String() {
+		t.Errorf("outbox partition_key: got %q, want %q", enqueuedRec.PartitionKey, userID.String())
+	}
+	if enqueuedRec.EventID == "" {
+		t.Error("outbox event_id must be non-empty")
+	}
+	if len(enqueuedRec.Payload) == 0 {
+		t.Error("outbox payload must be non-empty (protobuf bytes)")
 	}
 	if pair.RefreshToken == "" || pair.AccessToken == "" {
 		t.Fatal("expected non-empty access and refresh tokens")
@@ -147,23 +167,25 @@ func TestRegister_Success_HashesPasswordAndRefreshToken(t *testing.T) {
 }
 
 func TestRegister_UserAlreadyExists(t *testing.T) {
-	reg := &mockRegistrationStore{
-		registerFn: func(
-			ctx context.Context,
-			params repository.CreateRegistrationParams,
-			_ repository.OutboxRecordBuilder,
-		) (*model.RegistrationResult, error) {
-			return nil, repository.ErrUserAlreadyExists
+	regUow := &mockRegistrationUoW{
+		doFn: func(ctx context.Context, fn func(ctx context.Context, scope repository.RegistrationTxScope) error) error {
+			scope := &mockRegistrationScope{
+				users: &mockRegUserTxStore{
+					createFn: func(ctx context.Context, email, passwordHash string) (*model.User, error) {
+						return nil, repository.ErrUserAlreadyExists
+					},
+				},
+			}
+			return fn(ctx, scope)
 		},
 	}
-	svc := newTestAuthService(t, &mockUserStore{}, &mockRefreshTokenStore{}, reg)
+	svc := newTestAuthService(t, &mockUserStore{}, &mockRefreshTokenStore{}, regUow)
 
 	_, _, err := svc.Register(context.Background(), "user@example.com", "validpass123", nil, nil)
 	if !errors.Is(err, repository.ErrUserAlreadyExists) {
 		t.Fatalf("got err %v, want ErrUserAlreadyExists", err)
 	}
 }
-
 func TestLogin_Cases(t *testing.T) {
 	const validPass = "correctpass123"
 	hashBytes, err := bcrypt.GenerateFromPassword([]byte(validPass), bcrypt.MinCost)
@@ -249,7 +271,7 @@ func TestLogin_Cases(t *testing.T) {
 				},
 			}
 
-			svc := newTestAuthService(t, tt.users, tokens, &mockRegistrationStore{})
+			svc := newTestAuthService(t, tt.users, tokens, &mockRegistrationUoW{})
 			user, pair, err := svc.Login(context.Background(), tt.email, tt.pass)
 
 			if tt.wantErr != nil {
@@ -299,7 +321,7 @@ func TestRefresh_ReuseRevokesAllTokens(t *testing.T) {
 		},
 	}
 
-	svc := newTestAuthService(t, &mockUserStore{}, tokens, &mockRegistrationStore{})
+	svc := newTestAuthService(t, &mockUserStore{}, tokens, &mockRegistrationUoW{})
 	_, err := svc.Refresh(context.Background(), "reused-token")
 
 	if !errors.Is(err, ErrInvalidToken) {
@@ -343,7 +365,7 @@ func TestRefresh_RotatesToken(t *testing.T) {
 		},
 	}
 
-	svc := newTestAuthService(t, users, tokens, &mockRegistrationStore{})
+	svc := newTestAuthService(t, users, tokens, &mockRegistrationUoW{})
 	pair, err := svc.Refresh(context.Background(), oldRaw)
 	if err != nil {
 		t.Fatalf("unexpected err: %v", err)
@@ -373,7 +395,7 @@ func TestLogout(t *testing.T) {
 		},
 	}
 
-	svc := newTestAuthService(t, &mockUserStore{}, tokens, &mockRegistrationStore{})
+	svc := newTestAuthService(t, &mockUserStore{}, tokens, &mockRegistrationUoW{})
 	if err := svc.Logout(context.Background(), raw); err != nil {
 		t.Fatalf("unexpected err: %v", err)
 	}

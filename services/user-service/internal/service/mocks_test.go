@@ -2,10 +2,12 @@ package service
 
 import (
 	"context"
+	"errors"
 	"time"
 
 	"github.com/SidorinAnton/life-book/services/user-service/internal/model"
 	"github.com/SidorinAnton/life-book/services/user-service/internal/repository"
+	"github.com/SidorinAnton/life-book/shared/messaging"
 	"github.com/google/uuid"
 )
 
@@ -92,27 +94,71 @@ func (m *mockRefreshTokenStore) Rotate(
 	return m.rotateFn(ctx, oldTokenHash, userID, newTokenHash, now, expiresAt)
 }
 
-// ======================== Registration ========================
+// ======================== Registration UoW ========================
 
-type mockRegistrationStore struct {
-	registerFn func(
-		ctx context.Context,
-		params repository.CreateRegistrationParams,
-		buildOutbox repository.OutboxRecordBuilder,
-	) (*model.RegistrationResult, error)
+type mockRegistrationUoW struct {
+	doFn func(ctx context.Context, fn func(ctx context.Context, scope repository.RegistrationTxScope) error) error
 }
 
-func (m *mockRegistrationStore) RegisterUserWithToken(
-	ctx context.Context,
-	params repository.CreateRegistrationParams,
-	buildOutbox repository.OutboxRecordBuilder,
-) (*model.RegistrationResult, error) {
-	if m.registerFn == nil {
-		return &model.RegistrationResult{
-			User:    &model.User{ID: uuid.New(), Email: params.Email, Role: model.RoleUser, Status: model.StatusActive},
-			Token:   &model.RefreshToken{ID: uuid.New()},
-			Profile: &model.Profile{ID: uuid.New()},
-		}, nil
+func (u *mockRegistrationUoW) Do(ctx context.Context, fn func(ctx context.Context, scope repository.RegistrationTxScope) error) error {
+	if u.doFn == nil {
+		return errors.New("unexpected RegistrationUoW.Do call")
 	}
-	return m.registerFn(ctx, params, buildOutbox)
+	return u.doFn(ctx, fn)
+}
+
+type mockRegistrationScope struct {
+	outbox        messaging.OutboxTxStore
+	users         repository.RegistrationUserTxStore
+	refreshTokens repository.RegistrationTokenTxStore
+	profiles      repository.RegistrationProfileTxStore
+	settings      repository.RegistrationSettingsTxStore
+}
+
+func (s *mockRegistrationScope) Outbox() messaging.OutboxTxStore           { return s.outbox }
+func (s *mockRegistrationScope) Users() repository.RegistrationUserTxStore { return s.users }
+func (s *mockRegistrationScope) RefreshTokens() repository.RegistrationTokenTxStore {
+	return s.refreshTokens
+}
+func (s *mockRegistrationScope) Profiles() repository.RegistrationProfileTxStore  { return s.profiles }
+func (s *mockRegistrationScope) Settings() repository.RegistrationSettingsTxStore { return s.settings }
+
+type mockRegUserTxStore struct {
+	createFn func(ctx context.Context, email, passwordHash string) (*model.User, error)
+}
+
+func (m *mockRegUserTxStore) Create(ctx context.Context, email, passwordHash string) (*model.User, error) {
+	return m.createFn(ctx, email, passwordHash)
+}
+
+type mockRegTokenTxStore struct {
+	createFn func(ctx context.Context, userID uuid.UUID, tokenHash string, expiresAt time.Time) (*model.RefreshToken, error)
+}
+
+func (m *mockRegTokenTxStore) Create(ctx context.Context, userID uuid.UUID, tokenHash string, expiresAt time.Time) (*model.RefreshToken, error) {
+	return m.createFn(ctx, userID, tokenHash, expiresAt)
+}
+
+type mockRegProfileTxStore struct {
+	createFn func(ctx context.Context, userID uuid.UUID, timezone, locale *string) (*model.Profile, error)
+}
+
+func (m *mockRegProfileTxStore) Create(ctx context.Context, userID uuid.UUID, timezone, locale *string) (*model.Profile, error) {
+	return m.createFn(ctx, userID, timezone, locale)
+}
+
+type mockRegSettingsTxStore struct {
+	createFn func(ctx context.Context, userID uuid.UUID) (*model.Settings, error)
+}
+
+func (m *mockRegSettingsTxStore) Create(ctx context.Context, userID uuid.UUID) (*model.Settings, error) {
+	return m.createFn(ctx, userID)
+}
+
+type mockOutboxTxStore struct {
+	enqueueFn func(ctx context.Context, rec messaging.OutboxRecord) error
+}
+
+func (m *mockOutboxTxStore) Enqueue(ctx context.Context, rec messaging.OutboxRecord) error {
+	return m.enqueueFn(ctx, rec)
 }

@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"strings"
 	"time"
 
 	"github.com/SidorinAnton/life-book/services/user-service/internal/model"
@@ -17,6 +18,11 @@ import (
 var (
 	ErrProfileNotFound = errors.New("profile not found")
 	ErrNoProfileFields = errors.New("no profile fields to update")
+)
+
+const (
+	defaultProfileTimezone = "Europe/Moscow"
+	defaultProfileLocale   = "ru"
 )
 
 const profileColumns = `
@@ -139,4 +145,27 @@ func (r *ProfileRepository) UpdateByUserID(ctx context.Context, userID uuid.UUID
 	}
 
 	return profile, nil
+}
+
+// ==========================
+
+type profileTxRepository struct {
+	tx pgx.Tx
+}
+
+func (r *profileTxRepository) Create(ctx context.Context, userID uuid.UUID, timezone, locale *string) (*model.Profile, error) {
+	const query = `
+		INSERT INTO profiles (user_id, timezone, locale)
+		VALUES ($1, $2, $3)
+		RETURNING ` + profileColumns
+
+	tz := defaultProfileTimezone
+	if timezone != nil && strings.TrimSpace(*timezone) != "" {
+		tz = strings.TrimSpace(*timezone)
+	}
+	loc := defaultProfileLocale
+	if locale != nil && strings.TrimSpace(*locale) != "" {
+		loc = strings.TrimSpace(*locale)
+	}
+	return scanProfile(r.tx.QueryRow(ctx, query, userID, tz, loc))
 }

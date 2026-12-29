@@ -140,3 +140,17 @@ func (r *RefreshTokenRepository) Rotate(
 		return rt, nil
 	})
 }
+
+// ==========================
+
+type refreshTokenTxRepository struct {
+	tx pgx.Tx
+}
+
+func (r *refreshTokenTxRepository) Create(ctx context.Context, userID uuid.UUID, tokenHash string, expiresAt time.Time) (*model.RefreshToken, error) {
+	const query = `
+		INSERT INTO refresh_tokens (user_id, token_hash, expires_at)
+		VALUES ($1, $2, $3)
+		RETURNING ` + refreshTokenColumns
+	return scanRefreshToken(r.tx.QueryRow(ctx, query, userID, tokenHash, expiresAt))
+}

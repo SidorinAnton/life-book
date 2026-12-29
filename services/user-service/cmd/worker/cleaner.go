@@ -2,68 +2,62 @@ package main
 
 import (
 	"context"
-	"log/slog"
+	"flag"
+	"fmt"
 	"time"
 
-	"github.com/SidorinAnton/life-book/services/user-service/internal/repository"
+	"github.com/SidorinAnton/life-book/shared/config"
+	"github.com/SidorinAnton/life-book/shared/messaging"
 )
 
-// runOutboxCleaner периодически удаляет published-записи outbox старше retention.
-//   - Cleaner часто выносят в отдельный k8s CronJob (не в воркер), чтобы
-//     не смешивать с relay. Или в отдельный бинарь cmd/cleaner.
-//   - Удаляют батчами (LIMIT 1000 в цикле), чтобы не держать долгую блокировку.
-//   - Или партиционируют таблицу по created_at и делают DROP PARTITION.
-//   - Метрика outbox_cleaner_deleted_total — в Prometheus.
-func runOutboxCleaner(
-	ctx context.Context,
-	repo *repository.OutboxRepository,
-	logger *slog.Logger,
-	interval time.Duration,
-	retention time.Duration,
-) error {
-	if interval <= 0 {
-		interval = time.Hour
-	}
-	if retention <= 0 {
-		retention = 7 * 24 * time.Hour
+func runCleanerCmd(ctx context.Context, app *workerApp, args []string) error {
+	fs := flag.NewFlagSet("cleaner", flag.ContinueOnError)
+	target := fs.String("target", config.String("CLEANER_TARGET", ""), "cleanup target: inbox or outbox")
+	interval := fs.Duration("interval", config.Duration("CLEANER_INTERVAL", time.Hour), "cleanup run interval")
+	retention := fs.Duration("retention", config.Duration("CLEANER_RETENTION", 7*24*time.Hour), "retention period for processed/published rows")
+	if err := fs.Parse(args); err != nil {
+		return err
 	}
 
-	logger.Info("outbox cleaner started",
+	var deleteBefore func(context.Context, time.Time) (int64, error)
+	switch *target {
+	case "inbox":
+		deleteBefore = messaging.NewInboxCleaner(app.pool).DeleteProcessedBefore
+	case "outbox":
+		deleteBefore = messaging.NewOutboxCleaner(app.pool).DeletePublishedBefore
+	default:
+		return fmt.Errorf("cleaner: invalid --target %q (expected inbox or outbox)", *target)
+	}
+
+	app.log.Info("starting cleaner worker",
+		"target", *target,
 		"interval", interval.String(),
 		"retention", retention.String(),
 	)
 
-	// Первый запуск сразу (не ждём interval), чтобы не копить мусор при старте после долгого простоя
-	ticker := time.NewTicker(interval)
-	defer ticker.Stop()
-
-	runOnce := func() {
-		cutoff := time.Now().UTC().Add(-retention)
-		deleted, err := repo.DeletePublishedBefore(ctx, cutoff)
-		if err != nil {
-			if ctx.Err() != nil {
+	return app.run(ctx, func(runCtx context.Context) error {
+		runOnce := func() {
+			cutoff := time.Now().UTC().Add(-*retention)
+			deleted, err := deleteBefore(runCtx, cutoff)
+			if err != nil {
+				app.log.Error("cleaner run failed", "target", *target, "cutoff", cutoff, "err", err)
 				return
 			}
-			logger.Error("outbox cleaner delete failed", "error", err)
-			return
+			app.log.Info("cleaner run completed", "target", *target, "deleted", deleted, "cutoff", cutoff)
 		}
-		if deleted > 0 {
-			logger.Info("outbox cleaner deleted published rows",
-				"deleted", deleted,
-				"cutoff", cutoff.Format(time.RFC3339),
-			)
-		}
-	}
 
-	runOnce() // сразу при старте
+		runOnce()
 
-	for {
-		select {
-		case <-ctx.Done():
-			logger.Info("outbox cleaner stopped")
-			return nil
-		case <-ticker.C:
-			runOnce()
+		ticker := time.NewTicker(*interval)
+		defer ticker.Stop()
+
+		for {
+			select {
+			case <-runCtx.Done():
+				return nil
+			case <-ticker.C:
+				runOnce()
+			}
 		}
-	}
+	})
 }

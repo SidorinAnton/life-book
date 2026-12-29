@@ -125,3 +125,25 @@ func (r *UserRepository) UpdateLastLogin(ctx context.Context, id uuid.UUID, logg
 	}
 	return nil
 }
+
+// ==========================
+
+type userTxRepository struct {
+	tx pgx.Tx
+}
+
+func (r *userTxRepository) Create(ctx context.Context, email, passwordHash string) (*model.User, error) {
+	const query = `
+		INSERT INTO users (email, password_hash)
+		VALUES ($1, $2)
+		RETURNING ` + userColumns
+	user, err := scanUser(r.tx.QueryRow(ctx, query, email, passwordHash))
+	if err != nil {
+		var pgErr *pgconn.PgError
+		if errors.As(err, &pgErr) && pgErr.Code == "23505" {
+			return nil, ErrUserAlreadyExists
+		}
+		return nil, fmt.Errorf("create user: %w", err)
+	}
+	return user, nil
+}

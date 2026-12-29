@@ -144,3 +144,14 @@ func (r *SettingsRepository) UpdateByUserID(ctx context.Context, userID uuid.UUI
 
 	return settings, nil
 }
+
+// ==========================
+
+type settingsTxRepository struct {
+	tx pgx.Tx
+}
+
+func (r *settingsTxRepository) Create(ctx context.Context, userID uuid.UUID) (*model.Settings, error) {
+	const query = `INSERT INTO settings (user_id) VALUES ($1) RETURNING ` + settingsColumns
+	return scanSettings(r.tx.QueryRow(ctx, query, userID))
+}

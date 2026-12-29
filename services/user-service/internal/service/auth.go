@@ -14,6 +14,7 @@ import (
 	usereventsv1 "github.com/SidorinAnton/life-book/proto/events/user/v1"
 	"github.com/SidorinAnton/life-book/services/user-service/internal/model"
 	"github.com/SidorinAnton/life-book/services/user-service/internal/repository"
+	"github.com/SidorinAnton/life-book/shared/db"
 	"github.com/SidorinAnton/life-book/shared/messaging"
 	"github.com/SidorinAnton/life-book/shared/meta"
 	"github.com/SidorinAnton/life-book/shared/shaerrors"
@@ -42,14 +43,6 @@ type RefreshTokenStore interface {
 	Rotate(ctx context.Context, oldTokenHash string, userID uuid.UUID, newTokenHash string, now time.Time, expiresAt time.Time) (*model.RefreshToken, error)
 }
 
-type UserRegistrationStore interface {
-	RegisterUserWithToken(
-		ctx context.Context,
-		params repository.CreateRegistrationParams,
-		buildOutbox repository.OutboxRecordBuilder,
-	) (*model.RegistrationResult, error)
-}
-
 type AuthConfig struct {
 	AccessSecret  string
 	RefreshSecret string
@@ -59,21 +52,21 @@ type AuthConfig struct {
 }
 
 type AuthService struct {
-	users    UserStore
-	tokens   RefreshTokenStore
-	register UserRegistrationStore
-	cfg      AuthConfig
+	users  UserStore
+	tokens RefreshTokenStore
+	regUow db.Transactor[repository.RegistrationTxScope]
+	cfg    AuthConfig
 }
 
-func NewAuthService(users UserStore, tokens RefreshTokenStore, register UserRegistrationStore, cfg AuthConfig) *AuthService {
+func NewAuthService(users UserStore, tokens RefreshTokenStore, regUow db.Transactor[repository.RegistrationTxScope], cfg AuthConfig) *AuthService {
 	if cfg.BcryptCost == 0 {
 		cfg.BcryptCost = bcrypt.DefaultCost
 	}
 	return &AuthService{
-		users:    users,
-		tokens:   tokens,
-		register: register,
-		cfg:      cfg,
+		users:  users,
+		tokens: tokens,
+		regUow: regUow,
+		cfg:    cfg,
 	}
 }
 
@@ -129,22 +122,44 @@ func (s *AuthService) Register(
 	refreshExpiresAt := now.Add(s.cfg.RefreshTTL)
 
 	// 5. Атомарно создаём пользователя, refresh-токен, стартовый профиль и событие user.registered в outbox
-	buildOutbox := func(user *model.User) (messaging.OutboxRecord, error) {
-		return buildUserRegisteredOutbox(ctx, user)
-	}
+	var result model.RegistrationResult
+	err = s.regUow.Do(ctx, func(ctx context.Context, scope repository.RegistrationTxScope) error {
+		user, err := scope.Users().Create(ctx, normalizedEmail, string(hash))
+		if err != nil {
+			return fmt.Errorf("insert user: %w", err)
+		}
 
-	result, err := s.register.RegisterUserWithToken(
-		ctx,
-		repository.CreateRegistrationParams{
-			Email:          normalizedEmail,
-			PasswordHash:   string(hash),
-			Timezone:       normalizedTZ,
-			Locale:         normalizedLocale,
-			TokenHash:      refreshHash,
-			TokenExpiresAt: refreshExpiresAt,
-		},
-		buildOutbox,
-	)
+		token, err := scope.RefreshTokens().Create(ctx, user.ID, refreshHash, refreshExpiresAt)
+		if err != nil {
+			return fmt.Errorf("insert refresh token: %w", err)
+		}
+
+		profile, err := scope.Profiles().Create(ctx, user.ID, normalizedTZ, normalizedLocale)
+		if err != nil {
+			return fmt.Errorf("insert profile: %w", err)
+		}
+
+		settings, err := scope.Settings().Create(ctx, user.ID)
+		if err != nil {
+			return fmt.Errorf("insert settings: %w", err)
+		}
+
+		rec, err := buildUserRegisteredOutbox(ctx, user)
+		if err != nil {
+			return fmt.Errorf("build outbox record: %w", err)
+		}
+		if err := scope.Outbox().Enqueue(ctx, rec); err != nil {
+			return fmt.Errorf("enqueue outbox: %w", err)
+		}
+
+		result = model.RegistrationResult{
+			User:     user,
+			Token:    token,
+			Profile:  profile,
+			Settings: settings,
+		}
+		return nil
+	})
 	if err != nil {
 		if errors.Is(err, repository.ErrUserAlreadyExists) {
 			return nil, nil, repository.ErrUserAlreadyExists
